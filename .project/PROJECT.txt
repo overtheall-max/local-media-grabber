@@ -1,0 +1,13 @@
+PROJECT_ID=local-media-grabber
+NAME=视频下载
+STATUS=BOOTSTRAPPED
+ROOT=/Users/burningwithmydream/Documents/项目/active-projects/视频下载
+TYPES=software-app
+SUMMARY=本地自用媒体解析、浏览器嗅探、下载与整理工具，以 yt-dlp 为主路径，统一任务管理并通过 FFmpeg/ffprobe 验证最终文件。
+GITHUB_URL=https://github.com/overtheall-max/local-media-grabber
+VISIBILITY=PRIVATE
+WORKFLOW_VERSION=1.3.0
+BRIEF_PATH=.project/BRIEF.md
+DESIGN_PATH=docs/技术方案.md
+CONFIRMED_BRIEF=NONE
+CREATED_AT=2026-09-21T20:52:48+08:00
