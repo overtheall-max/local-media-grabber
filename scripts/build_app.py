@@ -1,20 +1,205 @@
-"""Build the relocatable local launcher; no network or agent needed at runtime."""
-from pathlib import Path
-import plistlib
-import subprocess
+"""Build an arm64, self-contained Mac bundle from the locked local environment.
 
-root = Path(__file__).resolve().parents[1]
-app = root / '视频下载.app' / 'Contents'
-(app / 'MacOS').mkdir(parents=True, exist_ok=True)
-info = {'CFBundleExecutable': 'MediaGrabber', 'CFBundleIdentifier': 'local.media.grabber',
-        'CFBundleName': '视频下载', 'CFBundleDisplayName': '视频下载', 'CFBundleVersion': '2',
-        'CFBundleShortVersionString': '0.2.0', 'CFBundlePackageType': 'APPL',
-        'LSMinimumSystemVersion': '14.0', 'NSHighResolutionCapable': True,
-        'NSAppTransportSecurity': {'NSAllowsLocalNetworking': True},
-        'NSPrincipalClass': 'NSApplication', 'NSDocumentsFolderUsageDescription': '读取项目运行环境及您选择的媒体文件，并保存处理结果。'}
-(app / 'Info.plist').write_bytes(plistlib.dumps(info))
-subprocess.run(['swiftc', '-O', '-module-cache-path', str(root / 'runtime/swift-cache'),
-                str(root / 'desktop/Main.swift'), '-o', str(app / 'MacOS/MediaGrabber'),
-                '-framework', 'Cocoa', '-framework', 'WebKit'], check=True)
-subprocess.run(['codesign', '--force', '--sign', '-', str(app.parent)], check=True)
-print(app.parent)
+No runtime downloads. Audit every Mach-O dependency before replacing the product.
+"""
+from pathlib import Path
+import hashlib
+import importlib.metadata
+import json
+import os
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+STAGE = ROOT / 'runtime/standalone-build/视频下载.app'
+CONTENTS = STAGE / 'Contents'
+MAGICS = {b'\xcf\xfa\xed\xfe', b'\xce\xfa\xed\xfe', b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca'}
+
+
+def run(*args):
+    return subprocess.check_output([str(a) for a in args], text=True, stderr=subprocess.PIPE)
+
+
+def macho(path):
+    with path.open('rb') as f:
+        return f.read(4) in MAGICS
+
+
+def dependencies(path):
+    return list(dict.fromkeys(re.findall(r'^\s+(.+?) \(compatibility version', run('otool', '-L', path), re.M)))
+
+
+def rpaths(path):
+    return re.findall(r'cmd LC_RPATH\n.*?\n\s+path (.*?) \(offset', run('otool', '-l', path))
+
+
+def system(path):
+    return path.startswith(('/usr/lib/', '/System/Library/'))
+
+
+def main():
+    assert sys.version_info[:2] == (3, 12), 'Build with project .venv/bin/python'
+    assert run('uname', '-m').strip() == 'arm64'
+    if STAGE.exists():
+        shutil.rmtree(STAGE)  # Only the deterministic disposable build stage.
+    bins, libs = CONTENTS / 'MacOS', CONTENTS / 'Frameworks'
+    resources = CONTENTS / 'Resources'
+    pyhome = resources / 'python'
+    for p in (bins, libs, pyhome / 'lib', resources / 'app'):
+        p.mkdir(parents=True, exist_ok=True)
+    base = Path(sys.base_prefix)
+    ignore = shutil.ignore_patterns('__pycache__', '*.pyc', 'site-packages', 'test', 'tests',
+                                   'idlelib', 'tkinter', 'turtledemo', 'ensurepip', 'config-*', '_tkinter*')
+    shutil.copytree(base / 'lib/python3.12', pyhome / 'lib/python3.12', ignore=ignore)
+    site = Path(sys.prefix) / 'lib/python3.12/site-packages'
+    target_site = pyhome / 'lib/python3.12/site-packages'
+    target_site.mkdir()
+    excluded = ('pip', 'setuptools', '_distutils', 'pkg_resources', 'pytest', '_pytest', 'pygments',
+                'pluggy', 'iniconfig', '__editable__', 'local_media_grabber', 'wheel')
+    for p in site.iterdir():
+        if p.name.lower().startswith(excluded) or p.name.endswith(('.pth', '.pyc')) or p.name == '__pycache__':
+            continue
+        if p.is_dir():
+            shutil.copytree(p, target_site / p.name, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+        else:
+            shutil.copy2(p, target_site / p.name)
+    shutil.copytree(ROOT / 'src/media_grabber', resources / 'app/media_grabber', ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+    # Canonical originals are retained in a manifest, never consulted at runtime.
+    sources = {}
+    for name, src in [('python3', base / 'Resources/Python.app/Contents/MacOS/Python'), ('ffmpeg', Path(shutil.which('ffmpeg'))), ('ffprobe', Path(shutil.which('ffprobe')))]:
+        dest = bins / name
+        shutil.copy2(src.resolve(), dest)
+        sources[dest] = src.resolve()
+    for dest in resources.rglob('*'):
+        if dest.is_file() and macho(dest):
+            if dest.is_relative_to(target_site):
+                sources[dest] = (site / dest.relative_to(target_site)).resolve()
+            else:
+                sources[dest] = (base / 'lib/python3.12' / dest.relative_to(pyhome / 'lib/python3.12')).resolve()
+    resolved = {src: dst for dst, src in sources.items()}
+    pending = list(sources)
+    edges = {}
+    while pending:
+        dest = pending.pop()
+        src = sources[dest]
+        links = []
+        install_ids = set(run('otool', '-D', src).splitlines()[1:])
+        for dep in dependencies(src):
+            if system(dep) or dep in install_ids:
+                continue
+            path = dep.replace('@loader_path', str(src.parent)).replace('@executable_path', str(base / 'bin'))
+            if path.startswith('@rpath/'):
+                found = []
+                for rp in rpaths(src):
+                    candidate = Path(rp.replace('@loader_path', str(src.parent))) / path[7:]
+                    if candidate.exists():
+                        found.append(candidate)
+                if not found:
+                    raise RuntimeError(f'Unresolved {src}: {dep}')
+                path = str(found[0])
+            origin = Path(path).resolve(strict=True)
+            if origin == src:  # dylib install id, not a dependency
+                continue
+            if origin not in resolved:
+                key = hashlib.sha256(str(origin).encode()).hexdigest()[:12]
+                bundled = libs / (key + '-' + origin.name)
+                shutil.copy2(origin, bundled)
+                sources[bundled] = origin
+                resolved[origin] = bundled
+                pending.append(bundled)
+            links.append((dep, resolved[origin]))
+        edges[dest] = links
+    min_os = (14, 0)
+    manifest = []
+    for dest, src in sources.items():
+        archs = run('lipo', '-archs', dest).strip().split()
+        if 'arm64' not in archs:
+            raise RuntimeError(f'No arm64 slice: {src}')
+        if len(archs) > 1:
+            thin = dest.with_name(dest.name + '.thin')
+            run('lipo', dest, '-thin', 'arm64', '-output', thin)
+            thin.replace(dest)
+        # Relink all external dependencies to this bundle, including Python's framework.
+        args = ['install_name_tool']
+        for old, target in edges[dest]:
+            args += ['-change', old, '@loader_path/' + os.path.relpath(target, dest.parent)]
+        for rp in rpaths(dest):
+            args += ['-delete_rpath', rp]
+        if dest.parent == libs or any(line.startswith(('/', '@')) for line in run('otool', '-D', dest).splitlines()[1:]):
+            args += ['-id', '@loader_path/' + dest.name]
+        if len(args) > 1:
+            run(*args, dest)
+        versions = re.findall(r'\b(?:minos|version) (\d+\.\d+(?:\.\d+)?)', run('otool', '-l', dest))
+        # Only deployment load commands, not arbitrary dylib versions.
+        load = run('otool', '-l', dest)
+        versions = re.findall(r'cmd LC_BUILD_VERSION\n.*?\n.*?\n\s+minos ([\d.]+)', load)
+        versions += re.findall(r'cmd LC_VERSION_MIN_MACOSX\n.*?\n\s+version ([\d.]+)', load)
+        for v in versions:
+            min_os = max(min_os, tuple(map(int, v.split('.'))))
+        run('codesign', '--force', '--sign', '-', dest)
+        manifest.append({'path': str(dest.relative_to(CONTENTS)), 'source': str(src),
+                         'source_sha256': hashlib.sha256(src.read_bytes()).hexdigest()})
+    info = {'CFBundleExecutable': 'MediaGrabber', 'CFBundleIdentifier': 'local.media.grabber',
+            'CFBundleName': '视频下载', 'CFBundleDisplayName': '视频下载', 'CFBundleVersion': '3',
+            'CFBundleShortVersionString': '0.3.0', 'CFBundlePackageType': 'APPL',
+            'LSMinimumSystemVersion': '.'.join(map(str, min_os)), 'LSArchitecturePriority': ['arm64'],
+            'NSHighResolutionCapable': True, 'NSAppTransportSecurity': {'NSAllowsLocalNetworking': True},
+            'NSPrincipalClass': 'NSApplication', 'NSDocumentsFolderUsageDescription': '读取您选择的媒体或旧历史文件。',
+            'NSDownloadsFolderUsageDescription': '保存您下载和转换的媒体。'}
+    (CONTENTS / 'Info.plist').write_bytes(plistlib.dumps(info))
+    run('swiftc', '-O', '-target', 'arm64-apple-macos' + info['LSMinimumSystemVersion'],
+        '-module-cache-path', ROOT / 'runtime/swift-cache', ROOT / 'desktop/Main.swift',
+        '-o', bins / 'MediaGrabber', '-framework', 'Cocoa', '-framework', 'WebKit')
+    # Include installed upstream license notices and local source/build provenance.
+    notices = resources / 'Licenses'; notices.mkdir()
+    for name, original in [('Python', base / 'LICENSE.txt')]:
+        if original.exists(): shutil.copy2(original, notices / (name + '.txt'))
+    for dest, original in sources.items():
+        if '/Cellar/' not in str(original): continue
+        parts = original.parts; ix = parts.index('Cellar'); keg = Path(*parts[:ix + 3])
+        out = notices / parts[ix + 1]
+        if out.exists(): continue
+        out.mkdir()
+        for f in keg.rglob('*'):
+            if f.is_file() and (f.name.upper().startswith(('COPYING', 'LICENSE', 'AUTHORS', 'NOTICE')) or f.name == 'INSTALL_RECEIPT.json'):
+                rel = f.relative_to(keg); (out / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(f, out / rel)
+    (resources / 'build-manifest.json').write_text(json.dumps({'architecture': 'arm64',
+        'minimum_macos': info['LSMinimumSystemVersion'], 'python': sys.version,
+        'dependencies': sorted((d.metadata['Name'], d.version) for d in importlib.metadata.distributions(path=[str(target_site)])),
+        'binaries': manifest}, ensure_ascii=False, indent=2))
+    (notices / 'README.txt').write_text('Bundled Python and Python distributions retain their license metadata. FFmpeg/Homebrew notices and build receipts are included. This is a local ad-hoc signed build; no Developer ID notarization. Source references: https://www.python.org/ https://ffmpeg.org/ https://github.com/Homebrew/homebrew-core .\n')
+    audit(STAGE)
+    run('codesign', '--force', '--deep', '--sign', '-', STAGE)
+    run('codesign', '--verify', '--deep', '--strict', STAGE)
+    product = ROOT / '视频下载.app'
+    backup = ROOT / '.project/backups/agent-created/project-launcher-v02.app'
+    if product.exists():
+        if not backup.exists():
+            backup.parent.mkdir(parents=True, exist_ok=True); product.rename(backup)
+        else:
+            shutil.rmtree(product)  # Generated product only, after successful staged build.
+    shutil.copytree(STAGE, product, symlinks=True)
+    print(json.dumps({'app': str(product), 'minimum_macos': info['LSMinimumSystemVersion'], 'binaries': len(sources)}, ensure_ascii=False))
+
+
+def audit(app):
+    for p in app.rglob('*'):
+        if p.is_symlink() and not p.resolve().is_relative_to(app.resolve()):
+            raise RuntimeError(f'External symlink: {p}')
+        if p.is_file() and macho(p):
+            for dep in dependencies(p):
+                if system(dep): continue
+                if not dep.startswith('@loader_path/'):
+                    raise RuntimeError(f'External dylib: {p}: {dep}')
+                target = (p.parent / dep.removeprefix('@loader_path/')).resolve()
+                if not target.is_relative_to(app.resolve()) or not target.exists():
+                    raise RuntimeError(f'Broken dylib: {p}: {dep}')
+    print('BUNDLE_DEPENDENCY_AUDIT=PASS')
+
+
+if __name__ == '__main__':
+    main()
