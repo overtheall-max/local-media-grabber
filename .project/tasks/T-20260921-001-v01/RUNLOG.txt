@@ -15,3 +15,5 @@
 2026-09-21T21:22:10+08:00 | DRAFT_PR_CREATED | 私有Draft PR #1已创建，保持未合流；实现候选6977eeec7a8b8118cd02d403bfe0b95cf2b5561d | 本地总计24通过；公开Fake-IP和UI锁定阻塞仍在 | next=待网络调整与Mac解锁后补验收
 
 2026-09-21T21:46:15+08:00 | ACCEPTANCE_PASSED | 用户要求完成剩余项；--resolve公网连接参数解决Fake-IP验收路径，保留TLS与私网检查；公开测试及Safari本地双流/公开样本操作通过 | 25个独立本地用例+1公开用例通过，截图及产物哈希见EVIDENCE；未改变批准BRIEF/PLAN | next=提交候选并更新PR，核对后合流
+
+2026-09-21T21:47:29+08:00 | READY_FOR_MERGE | 完整验收候选85171fc6545e8496a61cd17abd7e5db6eb4828a5，PR #1准备转为可合流 | 无剩余阻塞，批准哈希未变 | next=最终head及clean核对后merge commit合流
