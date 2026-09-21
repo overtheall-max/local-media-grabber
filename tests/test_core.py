@@ -200,3 +200,22 @@ def test_derived_hls_segment_obeys_network_policy(tmp_path, media_server):
         assert not list(tmp_path.glob('*.mkv'))
     finally:
         m.close()
+
+
+def test_explicit_public_resolution_does_not_weaken_policy(monkeypatch):
+    from media_grabber.security import parse_resolves
+    for value in ('example.org=198.18.0.58', 'example.org=127.0.0.1', 'example.org=::1', 'example.org=10.0.0.1'):
+        with pytest.raises(PolicyError):
+            parse_resolves([value])
+    with pytest.raises(PolicyError):
+        NetworkPolicy(dns_overrides={'example.org': ('127.0.0.1',)})
+    connected = []
+    class Socket:
+        def settimeout(self, value): pass
+        def connect(self, address): connected.append(address)
+    def unexpected_dns(*a, **kw): raise AssertionError('override must pin IP')
+    monkeypatch.setattr(socket, 'getaddrinfo', unexpected_dns)
+    monkeypatch.setattr(socket, 'socket', lambda *a: Socket())
+    policy = NetworkPolicy(dns_overrides=parse_resolves(['example.org=93.184.216.34']))
+    policy.connect(('example.org', 443), scheme='https')
+    assert connected == [('93.184.216.34', 443)]

@@ -40,7 +40,7 @@ python3.12 -m venv .venv
 - 无播放列表、登录、浏览器嗅探、字幕下载、持久历史、暂停取消、直播或自动转码。
 - 只走受控 HTTP(S) 下载、普通无加密 HLS、原生 DASH 分片。需要其他协议或不安全外部下载回退时明确拒绝。DRM 明确阻断；无 DRM 提示时仍标记 UNKNOWN。
 - 默认不使用环境代理。每次连接检查所有 DNS 地址并直接连接已验证 IP，重定向与分片也走同一边界；拒绝本地、私网、保留地址和 URL 内凭证。FFmpeg 仅处理本地文件。
-- **Fake-IP 网络**：如果代理把公网域名解析到 `198.18.0.0/15` 等保留地址，程序会拒绝。请让目标域名返回真实公网 IP；不要把保留地址加入公网白名单。不会为了兼容代理关闭这项检查。
+- **Fake-IP 网络**：如果代理把公网域名解析到 `198.18.0.0/15` 等保留地址，程序会拒绝。请让目标域名返回真实公网 IP，或在启动时使用 `--resolve 域名=已核实公网IP[,公网IP]`。该选项只对精确域名固定真实公网地址，HTTPS 继续校验原域名；不会修改系统 DNS，也不能指定私网或保留地址。地址需从可信 DNS 来源查询，可能随时间变化，不内置网站 IP。
 - 测试用 Python harness 只允许指定本地 fixture origin；正式 CLI/API 不提供私网放行开关。
 - Python worker 并非操作系统级沙箱；站点解析器本身是受信依赖。升级 yt-dlp 后必须运行网络边界和真实下载回归，不能把“包升级成功”当作功能正常。
 
@@ -56,7 +56,7 @@ RUN_PUBLIC=1 .venv/bin/python -m pytest -q tests/test_public.py
 
 默认测试含 FFmpeg 真实生成媒体、HTTP 传输、yt-dlp 下载、HLS、DASH 分离流合并、ffprobe 和失败路径，需可绑定本地端口。公开媒体测试需显式开启；下载 Test Videos 提供的 1 MB Big Buck Bunny 样本，仅本地使用。手工界面 harness 会打开带随机会话凭据的本地页面，并在终端打印可填入的 fixture URL，退出后临时 fixture 自动清理，最终产物保留。
 
-[公开样本出处](https://test-videos.co.uk/bigbuckbunny/mp4-h264)。公开样本媒体不上传 Git。当前验收状态以任务证据为准；本地测试通过不代表公网或所有网站兼容。
+[公开样本出处](https://test-videos.co.uk/bigbuckbunny/mp4-h264)。公开样本媒体不上传 Git。本机曾因 Fake-IP 拒绝公开样本；使用经 HTTPS DNS 查询核实的公网地址，通过启动参数完成了公开样本下载。可用 `TEST_PUBLIC_RESOLVE="域名=公网IP"` 给公开测试提供相同的显式地址。该结果不代表所有网站兼容，详见任务证据。
 
 ## 项目记录
 

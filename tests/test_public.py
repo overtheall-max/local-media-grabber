@@ -7,6 +7,8 @@ import time
 import pytest
 
 from media_grabber.core import Manager
+from media_grabber.engine import Engine
+from media_grabber.security import NetworkPolicy, parse_resolves
 
 PUBLIC_URL = 'https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/1080/Big_Buck_Bunny_1080_10s_1MB.mp4'
 
@@ -14,7 +16,8 @@ PUBLIC_URL = 'https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/1080/Big_Buck
 @pytest.mark.public
 @pytest.mark.skipif(os.environ.get('RUN_PUBLIC') != '1', reason='external acceptance is opt-in')
 def test_public_sample():
-    manager = Manager(Path('downloads/acceptance'))
+    overrides = parse_resolves([os.environ['TEST_PUBLIC_RESOLVE']]) if os.environ.get('TEST_PUBLIC_RESOLVE') else {}
+    manager = Manager(Path('downloads/acceptance'), Engine(NetworkPolicy(dns_overrides=overrides)))
     def wait(id, states):
         until = time.monotonic() + 100
         while time.monotonic() < until:

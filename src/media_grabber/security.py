@@ -21,6 +21,13 @@ class NetworkPolicy:
     # Only supplied by Python test harness; deliberately absent from the CLI/API.
     fixture_origins: frozenset[str] = field(default_factory=frozenset)
 
+    dns_overrides: dict[str, tuple[str, ...]] = field(default_factory=dict)
+
+    def __post_init__(self):
+        for host, addresses in self.dns_overrides.items():
+            if not host or not addresses or any(not ipaddress.ip_address(ip).is_global for ip in addresses):
+                raise PolicyError('指定地址必须全部为真实公网 IP')
+
     def parse(self, url: str):
         if not isinstance(url, str) or len(url) > 8192 or any(ord(c) < 33 for c in url):
             raise PolicyError('URL 包含空白、控制字符或过长')
@@ -39,7 +46,12 @@ class NetworkPolicy:
         host, port = address
         origin = f'{scheme}://{host}:{port}'
         allowed_fixture = origin in self.fixture_origins
-        records = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        override = self.dns_overrides.get(host.lower().rstrip('.'))
+        if override:
+            records = [(socket.AF_INET6 if ipaddress.ip_address(ip).version == 6 else socket.AF_INET,
+                        socket.SOCK_STREAM, socket.IPPROTO_TCP, '', (ip, port)) for ip in override]
+        else:
+            records = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
         # Validate all answers, then connect to those exact numeric addresses.
         for _, _, _, _, sockaddr in records:
             ip = ipaddress.ip_address(sockaddr[0].split('%')[0])
@@ -113,3 +125,21 @@ def handler_for(policy: NetworkPolicy):
             return super()._send(request)
 
     return GuardedRH
+
+
+def parse_resolves(entries):
+    """Explicit per-host numeric addresses, never a private-address exception."""
+    result = {}
+    for entry in entries:
+        try:
+            host, ips = entry.split('=', 1)
+            host = host.strip().lower().rstrip('.')
+            if not host or any(c in host for c in '/:@?# '):
+                raise ValueError()
+            addresses = tuple(str(ipaddress.ip_address(ip.strip())) for ip in ips.split(','))
+            if not addresses or any(not ipaddress.ip_address(ip).is_global for ip in addresses):
+                raise ValueError()
+        except ValueError as e:
+            raise PolicyError('--resolve 格式为 HOST=公网IP[,公网IP]，不能指定私网或保留地址') from e
+        result[host] = addresses
+    return result

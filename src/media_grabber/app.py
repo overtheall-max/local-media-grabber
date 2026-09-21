@@ -17,9 +17,9 @@ from pydantic import BaseModel, Field
 import uvicorn
 
 from .core import Manager
-from .engine import YTDLP_VERSION
+from .engine import YTDLP_VERSION, Engine
 from .media import MediaError
-from .security import PolicyError
+from .security import PolicyError, NetworkPolicy, parse_resolves
 
 STATIC = Path(__file__).parent / 'static'
 
@@ -124,14 +124,20 @@ def main():
     parser = argparse.ArgumentParser(description='Local Media Grabber — 本机单视频下载')
     parser.add_argument('--output', type=Path, default=Path.cwd() / 'downloads')
     parser.add_argument('--port', type=int, default=8765)
+    parser.add_argument('--resolve', action='append', default=[], metavar='HOST=IP[,IP]',
+                        help='指定已核实的公网地址，TLS 仍验证原域名；不修改系统 DNS')
     args = parser.parse_args()
+    try:
+        policy = NetworkPolicy(dns_overrides=parse_resolves(args.resolve))
+    except PolicyError as exc:
+        parser.error(str(exc))
     if not 1024 <= args.port <= 65535:
         parser.error('端口必须在 1024–65535')
     for tool in ('ffmpeg', 'ffprobe'):
         if not shutil.which(tool):
             parser.error(f'缺少 {tool}；请安装后重试')
     logging.basicConfig(level=logging.INFO, format='%(message)s')
-    manager = Manager(args.output)
+    manager = Manager(args.output, Engine(policy))
     launch(manager, args.port)
 
 
