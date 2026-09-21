@@ -11,3 +11,5 @@
 2026-09-21T21:03:09+08:00 | EXECUTING | 精确批准已核对；任务分支已建立，进入环境与Core | 首次pip受沙箱网络限制，改官方PyPI显式安装 | next=环境和Core
 
 2026-09-21T21:19:41+08:00 | ACCEPTANCE_BLOCKED | 实现Core/API/UI与README；默认测试23通过1跳过；公开测试被Fake-IP地址拦截，CUA报告Mac锁定 | 用户问题已发出，未放宽网络边界或声称UI通过 | next=保留Draft候选，待网络与解锁后继续
+
+2026-09-21T21:22:10+08:00 | DRAFT_PR_CREATED | 私有Draft PR #1已创建，保持未合流；实现候选6977eeec7a8b8118cd02d403bfe0b95cf2b5561d | 本地总计24通过；公开Fake-IP和UI锁定阻塞仍在 | next=待网络调整与Mac解锁后补验收

@@ -29,3 +29,9 @@
 - 用户将测试域名设为真实公网 DNS 后，仅重跑公开测试并实际 UI 闭环；不重复未受影响的全套 Core。
 - 用户解锁后，用当前测试服务打印的本地 split.mpd 进行界面格式选择和下载，核对页面阶段与实际产物；服务器若需重启，重新使用启动入口产生随机会话。
 - 公共测试或 UI 未通过时保持 Draft PR，不合流，不 task-close。
+
+## 候选交付
+
+私有 Draft PR：https://github.com/overtheall-max/local-media-grabber/pull/1
+
+实现候选：6977eeec7a8b8118cd02d403bfe0b95cf2b5561d。后续纯记录提交不重复行为测试；PR 未合流，任务未完成。
