@@ -8,13 +8,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
     var origin: URL?
     var terminating = false
     var outputBuffer = Data()
-    var scopedProject: URL?
-    let project = Bundle.main.bundleURL.deletingLastPathComponent()
+    var importing = false
+    let contents = Bundle.main.bundleURL.appendingPathComponent("Contents")
+    let dataDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("LocalMediaGrabber")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         let menu = NSMenu(); let appMenu = NSMenu(); let item = NSMenuItem()
         item.submenu = appMenu; menu.addItem(item)
+        let importItem = NSMenuItem(title: "导入旧版历史…", action: #selector(importHistory), keyEquivalent: "")
+        importItem.target = self; appMenu.addItem(importItem)
+        let logsItem = NSMenuItem(title: "打开应用数据位置", action: #selector(revealData), keyEquivalent: "")
+        logsItem.target = self; appMenu.addItem(logsItem)
         appMenu.addItem(withTitle: "退出视频下载", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let edit = NSMenuItem(); let editMenu = NSMenu(title: "编辑"); edit.submenu = editMenu; menu.addItem(edit)
         editMenu.addItem(withTitle: "复制", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
@@ -33,48 +38,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         window.contentView = web; window.delegate = self; window.center(); window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         web.loadHTMLString("<html><body style='font:18px -apple-system;background:#f6f8fc;padding:60px'>正在启动视频下载…</body></html>", baseURL: nil)
-        if let data = UserDefaults.standard.data(forKey: "projectBookmark") {
-            var stale = false
-            if let restored = try? URL(resolvingBookmarkData: data, options: [.withSecurityScope], relativeTo: nil, bookmarkDataIsStale: &stale),
-               restored.standardizedFileURL == project.standardizedFileURL, restored.startAccessingSecurityScopedResource() {
-                scopedProject = restored
-                startService()
-                return
-            }
-        }
-        let panel = NSOpenPanel()
-        panel.title = "首次打开本地项目"
-        panel.message = "请选择当前项目文件夹，允许 App 读取本地运行环境。文件不会上传。"
-        panel.directoryURL = project
-        panel.canChooseDirectories = true; panel.canChooseFiles = false
-        panel.prompt = "打开项目"
+        startService()
+    }
+
+    func runtimeEnvironment() -> [String: String] {
+        return ["LANG": "en_US.UTF-8", "HOME": NSHomeDirectory(),
+                "PATH": contents.appendingPathComponent("MacOS").path + ":/usr/bin:/bin:/usr/sbin:/sbin",
+                "PYTHONHOME": contents.appendingPathComponent("Resources/python").path,
+                "PYTHONPATH": contents.appendingPathComponent("Resources/app").path,
+                "PYTHONNOUSERSITE": "1", "PYTHONSAFEPATH": "1",
+                "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1"]
+    }
+
+    @objc func revealData() { NSWorkspace.shared.open(dataDirectory) }
+
+    @objc func importHistory() {
+        guard !importing else { return }
+        let panel = NSOpenPanel(); panel.canChooseDirectories = false
+        panel.canChooseFiles = true; panel.allowsMultipleSelection = false
+        panel.title = "导入旧版历史"; panel.prompt = "导入历史"
+        panel.message = "选择旧项目 runtime/tasks.sqlite3。导入将停止当前任务；当前已有历史时拒绝覆盖。原媒体不会移动。"
         panel.beginSheetModal(for: window) { result in
-            if result == .OK, let selected = panel.url, selected.standardizedFileURL == self.project.standardizedFileURL {
-                self.scopedProject = selected
-                _ = selected.startAccessingSecurityScopedResource()
-                if let data = try? selected.bookmarkData(options: [.withSecurityScope], includingResourceValuesForKeys: nil, relativeTo: nil) {
-                    UserDefaults.standard.set(data, forKey: "projectBookmark")
+            guard result == .OK, let source = panel.url else { return }
+            self.importing = true
+            let previous = self.service
+            if previous?.isRunning == true { previous?.terminate() }
+            DispatchQueue.global().async {
+                previous?.waitUntilExit()
+                let p = Process(); p.executableURL = self.contents.appendingPathComponent("MacOS/python3")
+                p.arguments = ["-m", "media_grabber.desktop_runtime", "--import-history", source.path, "--data-dir", self.dataDirectory.path]
+                p.environment = self.runtimeEnvironment(); p.currentDirectoryURL = self.dataDirectory
+                let pipe = Pipe(); p.standardOutput = pipe; p.standardError = FileHandle.nullDevice
+                var message = "无法启动历史导入。"
+                do {
+                    try p.run()
+                    let data = pipe.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit()
+                    message = String(data: data, encoding: .utf8) ?? message
+                } catch { }
+                let finalMessage = message
+                DispatchQueue.main.async {
+                    self.importing = false; self.outputBuffer = Data(); self.startService(); self.error(finalMessage)
                 }
-                self.startService()
             }
-            else { self.error("需要选择视频下载项目文件夹才能启动。请重新打开 App。") }
         }
     }
 
     func startService() {
         let proc = Process(); service = proc
-        proc.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        proc.arguments = ["-c", "exec \"$1\" -m media_grabber.app --desktop --port 0", "media-grabber", project.appendingPathComponent(".venv/bin/python").path]
-        proc.currentDirectoryURL = project
-        var env: [String: String] = ["LANG": "en_US.UTF-8", "HOME": NSHomeDirectory()]
-        env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-        env["PYTHONUNBUFFERED"] = "1"
-        proc.environment = env
+        proc.executableURL = contents.appendingPathComponent("MacOS/python3")
+        proc.arguments = ["-m", "media_grabber.desktop_runtime", "--data-dir", dataDirectory.path]
+        do { try FileManager.default.createDirectory(at: dataDirectory, withIntermediateDirectories: true) }
+        catch { self.error("无法创建应用数据目录：\(dataDirectory.path)"); return }
+        proc.currentDirectoryURL = dataDirectory
+        proc.environment = runtimeEnvironment()
         proc.standardInput = FileHandle.nullDevice
         let pipe = Pipe(); proc.standardOutput = pipe
-        let logs = project.appendingPathComponent("runtime")
-        try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
-        let logPath = logs.appendingPathComponent("desktop.log").path
+        let logPath = dataDirectory.appendingPathComponent("desktop.log").path
         FileManager.default.createFile(atPath: logPath, contents: nil)
         proc.standardError = FileHandle(forWritingAtPath: logPath)
         pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
@@ -99,12 +118,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         proc.terminationHandler = { [weak self] p in
             DispatchQueue.main.async {
                 guard let self = self else { return }
+                if self.importing { return }
                 if self.terminating { NSApp.reply(toApplicationShouldTerminate: true) }
-                else { self.error("本地服务停止（退出码 \(p.terminationStatus)）。请重新打开 App；详情见项目 runtime/desktop.log。") }
+                else { self.error("本地服务停止（退出码 \(p.terminationStatus)）。请重新打开 App；详情见菜单“打开应用数据位置”中的 desktop.log。") }
             }
         }
         do { try proc.run() }
-        catch { self.error("启动失败：项目中的 Python 环境不可用。请按 README 重建本机环境。") }
+        catch { self.error("启动失败：App 内置运行环境不可用。请使用完整的“视频下载.app”。") }
     }
 
     func error(_ text: String) {

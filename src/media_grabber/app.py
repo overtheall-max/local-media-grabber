@@ -131,7 +131,17 @@ def create_app(manager: Manager, origin: str, token: str):
 
     @app.get('/api/config')
     def config():
-        return {'output': str(manager.root), 'yt_dlp': YTDLP_VERSION, 'session_only': False, 'dns_mode': manager.engine.policy.dns_mode, 'concurrency': manager.concurrency}
+        return {'output': str(manager.root), 'yt_dlp': YTDLP_VERSION, 'session_only': False, 'dns_mode': manager.engine.policy.dns_mode, 'concurrency': manager.concurrency, 'settings': manager.desktop_settings.read() if getattr(manager, 'desktop_settings', None) else {}}
+
+    @app.post('/api/settings')
+    def save_settings(body: dict[str, str]):
+        settings = getattr(manager, 'desktop_settings', None)
+        if settings is None:
+            return {}  # CLI mode keeps its explicit startup options.
+        try:
+            return settings.save(body)
+        except (ValueError, OSError) as exc:
+            raise MediaError('ERR_SETTINGS', '保存位置不可用，设置未保存') from exc
 
     @app.get('/api/tasks')
     def tasks():
@@ -216,6 +226,7 @@ def main():
     parser.add_argument('--output', type=Path, default=Path.cwd() / 'downloads')
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument('--desktop', action='store_true')
+    parser.add_argument('--settings', type=Path)
     parser.add_argument('--concurrency', type=int, choices=(1, 2, 3), default=2)
     parser.add_argument('--dns-mode', choices=('auto', 'system'), default='auto')
     parser.add_argument('--database', type=Path, default=Path.cwd() / 'runtime' / 'tasks.sqlite3')
@@ -233,6 +244,9 @@ def main():
             parser.error(f'缺少 {tool}；请安装后重试')
     logging.basicConfig(level=logging.INFO, format='%(message)s')
     manager = Manager(args.output, Engine(policy), database=args.database, concurrency=args.concurrency)
+    if args.settings:
+        from .desktop_runtime import Settings
+        manager.desktop_settings = Settings(args.settings)
     launch(manager, args.port, desktop=args.desktop)
 
 
@@ -246,7 +260,7 @@ def launch(manager, port, desktop=False):
         raise SystemExit('端口不可用，请用 --port 更换端口')
     port = sock.getsockname()[1]
     origin = f'http://127.0.0.1:{port}'
-    print(f'Local Media Grabber V0.2 | yt-dlp {YTDLP_VERSION}\n输出：{manager.root}\n正在打开本地页面；历史保存在本机；中断任务可从头重试。')
+    print(f'Local Media Grabber V0.3 | yt-dlp {YTDLP_VERSION}\n输出：{manager.root}\n正在打开本地页面；历史保存在本机；中断任务可从头重试。')
     # Fragment never reaches HTTP access logs. The page removes it immediately.
     if desktop:
         print('APP_READY=' + json.dumps({'url': origin + '/#' + token}), flush=True)

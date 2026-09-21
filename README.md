@@ -1,12 +1,16 @@
-# 视频下载 · Local Media Grabber V0.2
+# 视频下载 · Local Media Grabber V0.3
 
 本机 Mac App：下载单个视频或播放列表，批量转换本地视频/音频。文件和历史都留在本机，日常操作不依赖 Agent。
 
 ## 打开 App
 
-双击项目根目录的 **视频下载.app**。首次使用会显示系统文件夹选择器，直接选择当前“视频下载”项目文件夹并点“打开项目”；此后记住授权，重开自动启动。请把 App 留在本项目里，不单独移走 `.venv` 或 `src`。
+双击 **视频下载.app**，也可以把它单独拖到“应用程序”、桌面或其他目录。运行时无需项目文件夹、Python、Homebrew、FFmpeg 安装或 Agent；App 内已包含运行环境和媒体工具。
 
-本机已备好 Python 3.12 环境与 FFmpeg，日常使用不需要终端。App 使用原生窗口和系统文件选择器，后台服务只绑定随机的 `127.0.0.1` 端口，退出 App 会停止自己的任务进程。中断任务保留历史，可从头重试。
+本次成品为 **Apple Silicon（M 系列）/ macOS 26 及以上**，约 93 MB。最低系统要求来自实际内置二进制依赖，不能在 Intel Mac 使用。已在本机 macOS 27 实际验收，未声称其他 Mac 实机验证。当前为本地 ad-hoc 签名，未办理 Developer ID 公证，跨电脑分发的系统信任体验不在本次交付内。
+
+默认媒体保存到 `~/Downloads/视频下载`，可在界面改选；下载/转换保存位置分别记住。历史、设置、日志位于 `~/Library/Application Support/LocalMediaGrabber/`，与 App 所在位置无关。退出 App 会停止自己的处理任务，中断记录可重试。移动 App 前先退出，移动后再打开。
+
+**旧版升级**：菜单“视频下载 → 导入旧版历史…”选择旧项目 `runtime/tasks.sqlite3`。导入前停止服务，检查版本和完整性，保留独立备份；当前已经有历史时拒绝覆盖。旧数据库与已下载媒体保持原位置，不自动搬动媒体。菜单“打开应用数据位置”可查看数据目录。本机此次已完成旧历史导入，无需重复导入。
 
 ## 视频下载
 
@@ -33,22 +37,30 @@
 
 网络暂时失败最多自动重试 3 次，间隔 1/2/4 秒；每次重新取得来源信息。401/403、DRM、磁盘不足等不盲目重试。**离线指 App 和本地转换可独立工作，网络视频解析/下载仍需要联网。**
 
-历史位于 `runtime/tasks.sqlite3`，转换输入路径和任务元数据仅保存在本机；不保存原始解析响应、Cookie 或签名媒体 URL。无法安全保存的来源在重启后需要重新输入。未完成任务在重开后标“已中断”，不自动发起下载，也不支持断点续传。失败的临时文件记录在任务中，取消会清理自己的当前临时文件，已完成媒体不删除。
+独立 App 历史位于 `~/Library/Application Support/LocalMediaGrabber/tasks.sqlite3`（备用 CLI 默认仍为 `runtime/tasks.sqlite3`），转换输入路径和任务元数据仅保存在本机；不保存原始解析响应、Cookie 或签名媒体 URL。无法安全保存的来源在重启后需要重新输入。未完成任务在重开后标“已中断”，不自动发起下载，也不支持断点续传。失败的临时文件记录在任务中，取消会清理自己的当前临时文件，已完成媒体不删除。
 
 当前不含登录、浏览器嗅探、直播、字幕处理；不保证所有网站永久兼容。不修改系统 DNS/代理，不读取浏览器登录态。
 
 ## 维护与重建
 
-已验收环境：本机 macOS 27 / Apple Silicon，Python 3.12，FFmpeg/ffprobe 8.1.1。App 当前依赖这台 Mac 的运行环境；不是可复制到任意电脑的独立安装包。若重建环境：
+成品日常使用无需重建。仅开发者从源码重新打包时需要 Swift、Python 3.12 和 FFmpeg 构建工具：
 
 ```bash
 python3.12 -m venv .venv
 .venv/bin/python -m pip --isolated install --cert /etc/ssl/cert.pem --index-url https://pypi.org/simple -r requirements.lock
 .venv/bin/python -m pip install --no-index --no-deps --no-build-isolation -e .
-python3 scripts/build_app.py
+.venv/bin/python scripts/build_app.py
 ```
 
-App 原生源码在 `desktop/Main.swift`，界面在 `src/media_grabber/static/`。构建需要系统 Swift 编译工具，生成本地签名 App，不上传二进制、媒体或数据库。系统工具不自动下载/升级。
+构建脚本递归收集非系统动态库、提取 arm64、改成包内相对加载、验证依赖闭包、逐个签名，成功后才替换生成 App。上游许可证、工具构建来源和 SHA-256 清单位于 App 的 `Contents/Resources/Licenses/`、`build-manifest.json`。成品不打包用户数据库、媒体、缓存或凭据。运行只依赖 macOS 自带系统组件。
+
+可复跑的搬移/隔离验收（需允许本机测试和公网短视频下载）：
+
+```bash
+.venv/bin/python scripts/verify_standalone.py --app 视频下载.app
+```
+
+它将 App 复制到项目外含中文/空格路径，用额外沙箱拒绝读取项目、Homebrew 和外部 Python，运行 9 种真实转换、公开短视频完整下载以及历史重开。完整结果留在输出的临时验收目录，不上传 Git。
 
 备用浏览器入口：
 
@@ -71,3 +83,5 @@ RUN_PUBLIC=1 .venv/bin/pytest -q tests/test_public.py
 - [本任务验收证据](.project/tasks/T-20260921-002-v02/EVIDENCE.md)
 - [需求](.project/BRIEF.md) · [技术方案](docs/技术方案.md) · [当前状态](.project/CURRENT.txt)
 - [执行计划与用户直接执行授权](.project/tasks/T-20260921-002-v02/PLAN.md)
+
+独立打包证据：[任务验收记录](.project/tasks/T-20260922-001-standalone/EVIDENCE.md)。
