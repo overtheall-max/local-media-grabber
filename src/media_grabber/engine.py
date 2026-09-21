@@ -47,9 +47,10 @@ def streams_for(fmt):
 
 
 def public_format(fmt):
-    keys = ('format_id', 'ext', 'protocol', 'vcodec', 'acodec', 'width', 'height', 'fps', 'tbr', 'filesize', 'filesize_approx')
+    keys = ('format_id', 'ext', 'protocol', 'vcodec', 'acodec', 'width', 'height', 'fps', 'tbr', 'filesize', 'filesize_approx', 'language', 'format_note', 'language_preference')
     result = {key: fmt.get(key) for key in keys}
     result['format_id'] = str(fmt['format_id'])
+    result['original_audio'] = bool(re.search(r'\boriginal\b', str(fmt.get('format_note') or ''), re.I))
     result['streams'] = sorted(streams_for(fmt))
     result['drm_state'] = 'CONFIRMED_DRM' if fmt.get('has_drm') is True else 'UNKNOWN'
     result['supported'] = fmt.get('protocol') in SUPPORTED and fmt.get('has_drm') is not True
@@ -60,23 +61,37 @@ class Engine:
     def __init__(self, policy=None):
         self.policy = policy or NetworkPolicy()
 
-    def ydl(self):
-        return GuardedYDL(self.policy, {
+    def ydl(self, **overrides):
+        params = {
             'quiet': True, 'no_warnings': True, 'logger': QuietLogger(), 'noplaylist': True,
             'extract_flat': 'in_playlist', 'skip_download': True, 'cachedir': False,
             'socket_timeout': 20, 'retries': 0, 'fragment_retries': 0, 'extractor_retries': 0,
             'proxy': '', 'js_runtimes': {}, 'remote_components': set(),
             'check_formats': False, 'allow_unplayable_formats': False,
-        })
+        }
+        params.update(overrides)
+        return GuardedYDL(self.policy, params)
 
     def analyze(self, url):
         self.policy.parse(url)
-        with self.ydl() as ydl:
-            info = ydl.extract_info(url, download=False)
+        try:
+            with self.ydl() as ydl:
+                info = ydl.extract_info(url, download=False)
+        except Exception as primary:
+            text = str(primary).lower()
+            if any(word in text for word in ('drm', '403', '401', 'sign in', 'login', 'captcha', 'private', '本地', '私有')):
+                raise
+            try:
+                with self.ydl() as ydl:
+                    info = ydl.extract_info(url, download=False, force_generic_extractor=True)
+            except Exception:
+                raise primary
+            if self.policy.on_notice:
+                self.policy.on_notice('主解析路线不可用，已切换通用媒体解析路线')
         if not info:
             raise MediaError('ERR_UNSUPPORTED_SITE', '没有可解析的单视频')
         if info.get('_type') in ('playlist', 'multi_video') or 'entries' in info:
-            raise MediaError('ERR_UNSUPPORTED_SITE', 'V0.1 不支持播放列表，请输入单视频 URL')
+            raise MediaError('ERR_UNSUPPORTED_SITE', '请使用播放列表入口预览和勾选')
         if info.get('is_live') or info.get('live_status') in ('is_live', 'is_upcoming', 'post_live'):
             raise MediaError('ERR_UNSUPPORTED_SITE', 'V0.1 不支持直播或尚未完成的直播')
         if info.get('has_drm') is True:
@@ -94,6 +109,67 @@ class Engine:
             raise MediaError('ERR_UNSUPPORTED_SITE', '未找到可选择的媒体格式')
         info['formats'] = usable
         return info
+
+    def playlist(self, url, offset=0, limit=50):
+        self.policy.parse(url)
+        if not 0 <= offset < 1000 or not 1 <= limit <= 200:
+            raise MediaError('ERR_INVALID_LIST', '列表分页超出范围')
+        end = min(1000, offset + limit)
+        with self.ydl(noplaylist=False, extract_flat='in_playlist', lazy_playlist=True,
+                      playlist_items=f'{offset + 1}:{end}', ignoreerrors=True) as ydl:
+            info = ydl.extract_info(url, download=False)
+            if not info or 'entries' not in info:
+                raise MediaError('ERR_INVALID_LIST', '此地址没有播放列表')
+            entries = []
+            for index, item in enumerate(info['entries']):
+                if len(entries) >= limit:
+                    break
+                item = item or {}
+                source = item.get('url') or item.get('webpage_url') or ''
+                if not source and item.get('formats'):
+                    source = item['formats'][0].get('url') or ''
+                if item.get('ie_key') == 'Youtube' and item.get('id'):
+                    source = 'https://www.youtube.com/watch?v=' + item['id']
+                try:
+                    self.policy.parse(source)
+                    available = item.get('availability') not in ('private', 'premium_only', 'subscriber_only', 'needs_auth')
+                except ValueError:
+                    source, available = '', False
+                entries.append({'duration': item.get('duration'), 'ext': item.get('ext'), 'index': item.get('playlist_index') or offset + index + 1,
+                                'title': str(item.get('title') or '不可用条目')[:500],
+                                'source_url': source, 'available': available})
+            return {'title': str(info.get('title') or '播放列表')[:500], 'entries': entries,
+                    'has_more': len(entries) == limit and end < 1000, 'next_offset': end}
+
+    def choose(self, info, policy):
+        usable = [f for f in info['formats'] if public_format(f)['supported']]
+        cap = policy.get('height', 720)
+        language = policy.get('language', 'original')
+        videos = [f for f in usable if 'video' in streams_for(f) and (f.get('height') or 0) <= cap]
+        if not videos:
+            raise MediaError('ERR_NEEDS_SELECTION', '没有符合分辨率上限的格式，请手动选择')
+        def matching(f):
+            if language == 'original':
+                return public_format(f)['original_audio']
+            return f.get('language') == language or str(f.get('language') or '').startswith(language + '-')
+        audios = [f for f in usable if streams_for(f) == {'audio'} and matching(f)]
+        combined = [f for f in videos if 'audio' in streams_for(f) and matching(f)]
+        video_only = [f for f in videos if streams_for(f) == {'video'}]
+        def video_rank(f):
+            return (f.get('height') or 0, f.get('protocol') in ('http', 'https'),
+                    str(f.get('vcodec') or '').startswith(('avc', 'h264')), f.get('tbr') or 0)
+        if video_only and audios:
+            video = max(video_only, key=video_rank)
+            audio = max(audios, key=lambda f: f.get('tbr') or 0)
+            return self.select(info, [str(video['format_id']), str(audio['format_id'])])
+        if combined:
+            video = max(combined, key=video_rank)
+            return self.select(info, [str(video['format_id'])])
+        # A genuinely video-only source needs no audio decision.
+        if video_only and not any('audio' in streams_for(f) for f in usable):
+            video = max(video_only, key=video_rank)
+            return self.select(info, [str(video['format_id'])])
+        raise MediaError('ERR_NEEDS_SELECTION', '无法确定所需音轨，请查看语言后手动选择')
 
     def select(self, info, ids):
         if not 1 <= len(ids) <= 2 or len(ids) != len(set(ids)):

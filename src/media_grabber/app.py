@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import json
+import os
 from contextlib import asynccontextmanager
 import logging
 from pathlib import Path
@@ -10,7 +12,7 @@ import socket
 import threading
 import webbrowser
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Query
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, Field
@@ -30,6 +32,36 @@ class Analyze(BaseModel):
 
 class Selection(BaseModel):
     format_ids: list[str] = Field(min_length=1, max_length=2)
+    output: str | None = Field(default=None, max_length=4096)
+
+
+class ListRequest(Analyze):
+    offset: int = Field(default=0, ge=0, le=999)
+    limit: int = Field(default=50, ge=1, le=200)
+    playlist_id: str | None = None
+
+
+class Enqueue(BaseModel):
+    item_ids: list[str] = Field(min_length=1, max_length=1000)
+    key: str = Field(min_length=1, max_length=100)
+    height: int = Field(default=720, ge=144, le=4320)
+    language: str = Field(default='original', min_length=1, max_length=40)
+    output: str | None = Field(default=None, max_length=4096)
+
+
+class LocalFiles(BaseModel):
+    paths: list[str] = Field(min_length=1, max_length=200)
+
+class ConversionEntry(BaseModel):
+    path: str = Field(min_length=1, max_length=4096)
+    target: str = Field(min_length=1, max_length=10)
+
+class ConversionBatch(BaseModel):
+    entries: list[ConversionEntry] = Field(min_length=1, max_length=200)
+    output: str | None = Field(default=None, max_length=4096)
+
+class Retry(BaseModel):
+    url: str | None = Field(default=None, max_length=8192)
 
 
 def create_app(manager: Manager, origin: str, token: str):
@@ -99,7 +131,7 @@ def create_app(manager: Manager, origin: str, token: str):
 
     @app.get('/api/config')
     def config():
-        return {'output': str(manager.root), 'yt_dlp': YTDLP_VERSION, 'session_only': True}
+        return {'output': str(manager.root), 'yt_dlp': YTDLP_VERSION, 'session_only': False, 'dns_mode': manager.engine.policy.dns_mode, 'concurrency': manager.concurrency}
 
     @app.get('/api/tasks')
     def tasks():
@@ -115,34 +147,96 @@ def create_app(manager: Manager, origin: str, token: str):
 
     @app.post('/api/tasks/{task_id}/download', status_code=202)
     def download(task_id: str, body: Selection):
-        return manager.start(task_id, body.format_ids)
+        return manager.start(task_id, body.format_ids, body.output)
+
+    @app.post('/api/playlists/analyze', status_code=202)
+    def list_analyze(body: ListRequest):
+        return manager.playlist(body.url.strip(), body.offset, body.limit, body.playlist_id)
+
+    @app.get('/api/playlists')
+    def lists():
+        with manager.lock:
+            return [manager.get_playlist(id_) for id_ in manager.playlists]
+
+    @app.get('/api/playlists/{id_}')
+    def playlist(id_: str):
+        return manager.get_playlist(id_)
+
+    @app.post('/api/playlists/{id_}/enqueue', status_code=202)
+    def enqueue(id_: str, body: Enqueue):
+        return manager.enqueue(id_, body.item_ids, body.key, {'height': body.height, 'language': body.language}, body.output)
+
+    @app.post('/api/playlists/{id_}/retry-failed', status_code=202)
+    def retry_failed(id_: str):
+        manager.get_playlist(id_)
+        with manager.lock:
+            ids = [t.id for t in manager.tasks.values() if t.parent_id == id_ and
+                   t.status in ('FAILED', 'INTERRUPTED', 'EXPIRED', 'AUTH_REQUIRED', 'UNSUPPORTED', 'DRM_BLOCKED')]
+        results = []
+        for id_task in ids:
+            try:
+                results.append(manager.retry(id_task))
+            except MediaError as exc:
+                results.append({'id': id_task, 'error': {'code': exc.code, 'message': exc.message}})
+        return results
+
+    @app.post('/api/tasks/{id_}/cancel', status_code=202)
+    def cancel(id_: str):
+        return manager.cancel(id_)
+
+    @app.post('/api/tasks/{id_}/retry', status_code=202)
+    def retry(id_: str, body: Retry):
+        return manager.retry(id_, body.url)
+
+    @app.get('/api/history')
+    def history(offset: int = Query(default=0, ge=0), limit: int = Query(default=50, ge=1, le=200)):
+        return manager.all(offset, limit)
+
+    @app.post('/api/local/inspect')
+    def local_inspect(body: LocalFiles):
+        from .conversion import inspect
+        results = []
+        for path in body.paths:
+            try:
+                results.append(inspect(path))
+            except (MediaError, OSError) as exc:
+                results.append({'path': path, 'filename': Path(path).name, 'error':
+                                exc.message if isinstance(exc, MediaError) else '文件不可访问'})
+        return results
+
+    @app.post('/api/conversions', status_code=202)
+    def conversions(body: ConversionBatch):
+        return manager.conversions([e.model_dump() for e in body.entries], body.output)
 
     return app
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Local Media Grabber — 本机单视频下载')
+    parser = argparse.ArgumentParser(description='Local Media Grabber — 本机视频与播放列表下载')
     parser.add_argument('--output', type=Path, default=Path.cwd() / 'downloads')
     parser.add_argument('--port', type=int, default=8765)
+    parser.add_argument('--desktop', action='store_true')
+    parser.add_argument('--concurrency', type=int, choices=(1, 2, 3), default=2)
+    parser.add_argument('--dns-mode', choices=('auto', 'system'), default='auto')
+    parser.add_argument('--database', type=Path, default=Path.cwd() / 'runtime' / 'tasks.sqlite3')
     parser.add_argument('--resolve', action='append', default=[], metavar='HOST=IP[,IP]',
                         help='指定已核实的公网地址，TLS 仍验证原域名；不修改系统 DNS')
     args = parser.parse_args()
     try:
-        policy = NetworkPolicy(dns_overrides=parse_resolves(args.resolve))
+        policy = NetworkPolicy(dns_overrides=parse_resolves(args.resolve), dns_mode=args.dns_mode)
     except PolicyError as exc:
         parser.error(str(exc))
-    if not 1024 <= args.port <= 65535:
+    if not (args.desktop and args.port == 0) and not 1024 <= args.port <= 65535:
         parser.error('端口必须在 1024–65535')
     for tool in ('ffmpeg', 'ffprobe'):
         if not shutil.which(tool):
             parser.error(f'缺少 {tool}；请安装后重试')
     logging.basicConfig(level=logging.INFO, format='%(message)s')
-    manager = Manager(args.output, Engine(policy))
-    launch(manager, args.port)
+    manager = Manager(args.output, Engine(policy), database=args.database, concurrency=args.concurrency)
+    launch(manager, args.port, desktop=args.desktop)
 
 
-def launch(manager, port):
-    origin = f'http://127.0.0.1:{port}'
+def launch(manager, port, desktop=False):
     token = secrets.token_urlsafe(32)
     sock = socket.socket()
     try:
@@ -150,11 +244,16 @@ def launch(manager, port):
     except OSError:
         manager.close()
         raise SystemExit('端口不可用，请用 --port 更换端口')
-    print(f'Local Media Grabber V0.1 | yt-dlp {YTDLP_VERSION}\n输出：{manager.root}\n正在打开本地页面；任务仅保留在当前会话。')
+    port = sock.getsockname()[1]
+    origin = f'http://127.0.0.1:{port}'
+    print(f'Local Media Grabber V0.2 | yt-dlp {YTDLP_VERSION}\n输出：{manager.root}\n正在打开本地页面；历史保存在本机；中断任务可从头重试。')
     # Fragment never reaches HTTP access logs. The page removes it immediately.
-    opener = threading.Timer(.7, webbrowser.open, args=(origin + '/#' + token,))
-    opener.daemon = True
-    opener.start()
+    if desktop:
+        print('APP_READY=' + json.dumps({'url': origin + '/#' + token}), flush=True)
+    else:
+        opener = threading.Timer(.7, webbrowser.open, args=(origin + '/#' + token,))
+        opener.daemon = True
+        opener.start()
     app = create_app(manager, origin, token)
     uvicorn.Server(uvicorn.Config(app, access_log=False, log_level='critical')).run(sockets=[sock])
 
