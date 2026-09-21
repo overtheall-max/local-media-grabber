@@ -1,0 +1,13 @@
+# 只追加批准、阶段切换、验证、外部动作、阻塞和收尾事件。
+
+2026-09-21T20:55:59+08:00 | TASK_STARTED | 建立任务规划记录；未创建Git任务分支，未修改项目内容 | base=fc82afc047e99d087c1a95757d519163f1e8c0c9,brief=.project/BRIEF.md | next=完成需求与技术方案分析，展示取舍并写入PLAN采用决定和人机分工，再运行plan-seal
+
+2026-09-21T20:58:08+08:00 | DESIGN_RESEARCH | 完整读取原件并核对哈希；核实本机Python/FFmpeg，读取官方API；整理BRIEF及方案第7节 | 无安装、源码、下载或外部写操作；首版交付问题待答复 | next=答复后完成来源与方案审查，再形成PLAN
+
+2026-09-21T21:00:08+08:00 | PLAN_AUTHORED | 用户确认本机Mac+简单Web UI；公开测试页面可读取且明确供下载；方案v2完成内容审查并形成V0.1计划 | 未安装或执行产品代码 | next=联合封存等待精确批准
+2026-09-21T21:00:08+08:00 | PLAN_SEALED | hash_mode=BRIEF_PLAN_BUNDLE_V1,brief=v1-3c9a51f67cda007bf56139759dc3c60f68b6276f1a02d1e0bdabab35cf8a2250 | candidate=v1-6f172620de833b9da74305b395155dc954c3dc4caee90da5d75344410425236b | next=等待用户批准
+2026-09-21T21:02:23+08:00 | PLAN_APPROVED | 用户批准、hash_mode=BRIEF_PLAN_BUNDLE_V1,brief=v1-3c9a51f67cda007bf56139759dc3c60f68b6276f1a02d1e0bdabab35cf8a2250与基线匹配；进入task/T-20260921-001-v01 | approved=v1-6f172620de833b9da74305b395155dc954c3dc4caee90da5d75344410425236b | next=执行
+
+2026-09-21T21:03:09+08:00 | EXECUTING | 精确批准已核对；任务分支已建立，进入环境与Core | 首次pip受沙箱网络限制，改官方PyPI显式安装 | next=环境和Core
+
+2026-09-21T21:19:41+08:00 | ACCEPTANCE_BLOCKED | 实现Core/API/UI与README；默认测试23通过1跳过；公开测试被Fake-IP地址拦截，CUA报告Mac锁定 | 用户问题已发出，未放宽网络边界或声称UI通过 | next=保留Draft候选，待网络与解锁后继续

@@ -14,3 +14,6 @@ dist/
 .project/backups/agent-created/
 project_materials/local_only/
 *.log
+runtime/
+downloads/
+*.egg-info/
