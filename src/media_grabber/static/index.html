@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>视频下载 · Local Media Grabber</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head>
+<body><main>
+<header><div class="eyebrow">LOCAL MEDIA GRABBER · V0.1</div><h1>视频下载</h1><p>解析真实格式，选择后保存到这台 Mac。</p></header>
+<section><label for="url">单视频 URL</label><div class="input-row"><input id="url" type="url" placeholder="https://…" autocomplete="off" spellcheck="false"><button id="analyze">分析</button></div><p class="muted">首版支持公开单视频。暂不支持列表、直播、登录和浏览器嗅探。</p><p id="notice" role="alert"></p></section>
+<section id="selection" hidden><h2 id="title"></h2><p id="meta" class="muted"></p><label for="format">视频 / 音视频合一 / 纯音频</label><select id="format"></select><label for="audio">附加音轨（仅纯视频格式可选）</label><select id="audio"><option value="">不添加音轨</option></select><p id="format-note" class="muted"></p><button id="download">下载所选格式</button></section>
+<section><div class="section-heading"><h2>当前会话任务</h2><span class="muted">重启后不保留历史</span></div><div id="tasks" aria-live="polite"><p class="muted">还没有任务。先输入 URL 开始分析。</p></div></section>
+<footer><p id="output"></p><p>分离音视频与 HLS 会无转码合并 / 封装为 MKV；通过 ffprobe 校验并保存后才标记完成。已有文件不会被覆盖。</p><p>刷新页面会清除会话访问凭据；需要时重启工具重新打开。</p></footer>
+</main></body></html>
