@@ -11,3 +11,6 @@
 
 2026-09-22T00:20:18.309857+08:00 FINAL_REVIEW: 最终 App 重开与历史恢复通过；签名校验通过；仅余私有 PR/merge 收尾。
 2026-09-22T00:21:36.794227+08:00 READY: 私有 Draft PR #2；候选 96d112c5dc20557c28840603bdf1eaad955565b6；联合哈希复算一致，执行权限为用户明确例外授权，APPROVED_PLAN 不伪造。
+2026-09-22T00:27:15.249991+08:00 MERGED: https://github.com/overtheall-max/local-media-grabber/pull/2 merge=7cf5afb73296afdc42b936097f28fd0f32099549; 最终 PR head 667f78a57a011cb4ddd067083588064cdf2abf7d 可从 main 到达；同步前 main==origin/main，工作树 clean。
+2026-09-22T00:27:15.249991+08:00 CLOSEOUT: task-close dry-run 因 APPROVED_PLAN=NONE 拒绝；本任务采用用户直接执行授权，保留真实授权而不伪造哈希批准，按同等协议仅更新4个控制文件。最终状态 DONE / CURRENT IDLE。
+2026-09-22T00:27:15.249991+08:00 RECOVERED: GitHub 一次请求 unexpected EOF；随后一次自动审批审核超时，按工具明确允许重试成功；只读确认未合流后重新 ready/merge 成功，无遗留阻塞。
