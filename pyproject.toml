@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "local-media-grabber"
-version = "0.1.0"
-description = "Local single-video download and verification tool"
+version = "0.2.0"
+description = "Local video playlists, downloads and verified history"
 requires-python = ">=3.12,<3.13"
 dependencies = ["yt-dlp", "fastapi", "uvicorn"]
 

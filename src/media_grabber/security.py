@@ -22,8 +22,12 @@ class NetworkPolicy:
     fixture_origins: frozenset[str] = field(default_factory=frozenset)
 
     dns_overrides: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    dns_mode: str = "system"
+    on_notice: object = field(default=None, compare=False, repr=False)
 
     def __post_init__(self):
+        if self.dns_mode not in ("system", "auto"):
+            raise PolicyError("未知 DNS 模式")
         for host, addresses in self.dns_overrides.items():
             if not host or not addresses or any(not ipaddress.ip_address(ip).is_global for ip in addresses):
                 raise PolicyError('指定地址必须全部为真实公网 IP')
@@ -46,12 +50,26 @@ class NetworkPolicy:
         host, port = address
         origin = f'{scheme}://{host}:{port}'
         allowed_fixture = origin in self.fixture_origins
+        fallback_used = False
         override = self.dns_overrides.get(host.lower().rstrip('.'))
         if override:
             records = [(socket.AF_INET6 if ipaddress.ip_address(ip).version == 6 else socket.AF_INET,
                         socket.SOCK_STREAM, socket.IPPROTO_TCP, '', (ip, port)) for ip in override]
         else:
-            records = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+            try:
+                records = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+                fallback = not records or any(not ipaddress.ip_address(r[4][0].split('%')[0]).is_global for r in records)
+            except socket.gaierror:
+                if self.dns_mode != 'auto' or allowed_fixture:
+                    raise
+                records, fallback = [], True
+            if fallback and self.dns_mode == 'auto' and not allowed_fixture:
+                from .dns import public_name, resolve_public
+                if public_name(host):
+                    addresses = resolve_public(host)
+                    fallback_used = True
+                    records = [(socket.AF_INET6 if ':' in ip else socket.AF_INET, socket.SOCK_STREAM,
+                                socket.IPPROTO_TCP, '', (ip, port)) for ip in addresses]
         # Validate all answers, then connect to those exact numeric addresses.
         for _, _, _, _, sockaddr in records:
             ip = ipaddress.ip_address(sockaddr[0].split('%')[0])
@@ -65,6 +83,8 @@ class NetworkPolicy:
                 if source_address:
                     sock.bind(source_address)
                 sock.connect(sockaddr)
+                if fallback_used and self.on_notice:
+                    self.on_notice('系统解析不可用，已切换公网 DNS 路线')
                 return sock
             except OSError as e:
                 last = e

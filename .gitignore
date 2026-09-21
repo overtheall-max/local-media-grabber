@@ -17,3 +17,5 @@ project_materials/local_only/
 runtime/
 downloads/
 *.egg-info/
+
+视频下载.app/

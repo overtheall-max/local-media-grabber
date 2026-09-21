@@ -103,7 +103,7 @@ def test_real_download(tmp_path, media_server, resource):
         result = wait(m, id, {'COMPLETED', 'FAILED', 'UNSUPPORTED'})
         assert result['status'] == 'COMPLETED', result
         assert probe(Path(result['result']['path']), {'video', 'audio'})['duration'] > 0
-        assert [e['state'] for e in result['events']] == ['RESOLVING', 'READY', 'QUEUED', 'DOWNLOADING', 'POST_PROCESSING', 'VERIFYING', 'COMPLETED']
+        assert [e['state'] for e in result['events']] == ['RESOLVING', 'READY', 'QUEUED', 'DOWNLOADING', 'POST_PROCESSING', 'VERIFYING', 'COMMITTING', 'COMPLETED']
         assert result['work_path'] is None
     finally:
         m.close()
@@ -138,7 +138,16 @@ def test_failures_never_completed(tmp_path, media_server, monkeypatch, failure):
         if failure == 'publish':
             raise PermissionError('secret')
         raise MediaError('ERR_FFMPEG_FAILED' if failure == 'merge' else 'ERR_VERIFY_FAILED', 'injected failure')
-    monkeypatch.setattr(core, failure, fail)
+    if failure == 'publish':
+        monkeypatch.setattr(core.os, 'link', lambda *a, **kw: fail())
+    else:
+        import os
+        bin_dir = tmp_path / 'bin'
+        bin_dir.mkdir()
+        tool = bin_dir / ('ffmpeg' if failure == 'merge' else 'ffprobe')
+        tool.write_text('#!/bin/sh\nexit 42\n')
+        tool.chmod(0o700)
+        monkeypatch.setenv('PATH', str(bin_dir) + os.pathsep + os.environ['PATH'])
     m = Manager(tmp_path, Engine(NetworkPolicy(frozenset({origin}))))
     try:
         id = m.submit(origin + '/split.mpd')['id']
