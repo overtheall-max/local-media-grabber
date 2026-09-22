@@ -69,7 +69,13 @@ class Store:
 
     def tasks(self):
         with self.lock:
-            return [(json.loads(s), u or '') for s, u in self.db.execute('SELECT snapshot,source FROM downloads ORDER BY rowid')]
+            return [(json.loads(s), u or '') for s, u in self.db.execute('SELECT snapshot,source FROM downloads ORDER BY rowid') if not json.loads(s).get('hidden')]
+
+    def clear(self, ids):
+        with self.lock, self.db:
+            for id_ in ids:
+                self.db.execute('DELETE FROM attempts WHERE task_id=?', (id_,))
+                self.db.execute('DELETE FROM downloads WHERE id=?', (id_,))
 
     def save_list(self, value, source):
         clean = {k: v for k, v in value.items() if k != 'entries'}

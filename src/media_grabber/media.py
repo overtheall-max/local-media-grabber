@@ -82,3 +82,10 @@ def publish(source: Path, root: Path, title: str):
             continue
         return dest
     raise MediaError('ERR_PERMISSION_DENIED', '同名文件过多，无法安全保存')
+
+
+def extract_audio(source: Path, target: Path):
+    run_tool(['ffmpeg', '-nostdin', '-v', 'error', '-n', '-protocol_whitelist', 'file',
+              '-i', str(source), '-map', '0:a:0', '-vn', '-sn', '-dn',
+              '-map_metadata', '-1', '-c:a', 'aac', '-b:a', '192k', str(target)],
+             'ERR_FFMPEG_FAILED', timeout=3600)

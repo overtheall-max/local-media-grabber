@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 from .engine import Engine, public_format, streams_for
-from .media import merge, remux, probe
+from .media import merge, remux, probe, extract_audio, MediaError
 from .security import NetworkPolicy
 
 
@@ -43,7 +43,6 @@ def main():
             for previous in body['signature']:
                 actual = current.get(previous['format_id'], {})
                 if any(actual.get(k) != v for k, v in previous.items()):
-                    from .media import MediaError
                     raise MediaError('ERR_NEEDS_SELECTION', '格式或音轨信息已变化，请重新选择')
         formats = engine.select(info, ids) if ids else engine.choose(info, body.get('selection_policy') or {})
         emit('selected', ids=[str(f['format_id']) for f in formats])
@@ -57,7 +56,14 @@ def main():
                      'estimated': not bool(d.get('total_bytes')), 'speed': d.get('speed'), 'eta': d.get('eta')})
         paths = engine.download(info, formats, work, progress)
         emit('state', state='POST_PROCESSING')
-        if len(paths) == 2:
+        audio_mode = body.get('mode', 'video') == 'audio'
+        if audio_mode and (len(formats) != 1 or 'audio' not in probe(paths[0], set())['streams']):
+            raise MediaError('ERR_NO_AUDIO', '此来源没有可下载的音轨')
+        if audio_mode and ('video' in streams_for(formats[0]) or formats[0]['protocol'] in ('m3u8', 'm3u8_native')):
+            emit('notice', message='已下载来源并提取音频为 M4A（AAC 192 kbps），最终文件不含视频')
+            candidate = work / 'audio.m4a'
+            extract_audio(paths[0], candidate)
+        elif len(paths) == 2:
             candidate = work / 'merged.mkv'
             merge(paths[0], paths[1], candidate)
         elif formats[0]['protocol'] in ('m3u8', 'm3u8_native'):
@@ -66,7 +72,9 @@ def main():
         else:
             candidate = paths[0]
         emit('state', state='VERIFYING')
-        verification = probe(candidate, set().union(*(streams_for(f) for f in formats)), info.get('duration'))
+        verification = probe(candidate, {'audio'} if audio_mode else set().union(*(streams_for(f) for f in formats)), info.get('duration'))
+        if audio_mode and verification['streams'] != ['audio']:
+            raise MediaError('ERR_VERIFY_FAILED', '仅音频产物校验失败，未发布文件')
         emit('verified', candidate=candidate.name, probe=verification)
     except Exception as exc:
         from .core import error_details

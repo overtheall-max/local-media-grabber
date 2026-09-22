@@ -46,12 +46,17 @@ def streams_for(fmt):
     return streams
 
 
+def audio_possible(fmt):
+    return 'audio' in streams_for(fmt) or (fmt.get('acodec') is None and 'video' in streams_for(fmt))
+
+
 def public_format(fmt):
     keys = ('format_id', 'ext', 'protocol', 'vcodec', 'acodec', 'width', 'height', 'fps', 'tbr', 'filesize', 'filesize_approx', 'language', 'format_note', 'language_preference')
     result = {key: fmt.get(key) for key in keys}
     result['format_id'] = str(fmt['format_id'])
     result['original_audio'] = bool(re.search(r'\boriginal\b', str(fmt.get('format_note') or ''), re.I))
     result['streams'] = sorted(streams_for(fmt))
+    result['audio_possible'] = audio_possible(fmt)
     result['drm_state'] = 'CONFIRMED_DRM' if fmt.get('has_drm') is True else 'UNKNOWN'
     result['supported'] = fmt.get('protocol') in SUPPORTED and fmt.get('has_drm') is not True
     return result
@@ -145,6 +150,21 @@ class Engine:
         usable = [f for f in info['formats'] if public_format(f)['supported']]
         cap = policy.get('height', 720)
         language = policy.get('language', 'original')
+        if policy.get('mode') == 'audio':
+            candidates = [f for f in usable if audio_possible(f)]
+            def language_matches(f):
+                return (public_format(f)['original_audio'] if language == 'original' else
+                        f.get('language') == language or str(f.get('language') or '').startswith(language + '-'))
+            matching_audio = [f for f in candidates if language_matches(f)]
+            # Unlabelled, single-language sources require no language guess.
+            if not matching_audio and language == 'original' and candidates and all(not f.get('language') for f in candidates):
+                matching_audio = candidates
+            if not matching_audio:
+                raise MediaError('ERR_NEEDS_SELECTION' if candidates else 'ERR_NO_AUDIO',
+                                 '无法确定音轨语言，请手动选择' if candidates else '此来源没有可下载的音轨')
+            audio = max(matching_audio, key=lambda f: (streams_for(f) == {'audio'},
+                        f.get('abr') or f.get('tbr') or 0, f.get('protocol') in ('http', 'https')))
+            return self.select(info, [str(audio['format_id'])])
         videos = [f for f in usable if 'video' in streams_for(f) and (f.get('height') or 0) <= cap]
         if not videos:
             raise MediaError('ERR_NEEDS_SELECTION', '没有符合分辨率上限的格式，请手动选择')

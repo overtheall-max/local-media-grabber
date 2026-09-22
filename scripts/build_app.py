@@ -143,8 +143,8 @@ def main():
         manifest.append({'path': str(dest.relative_to(CONTENTS)), 'source': str(src),
                          'source_sha256': hashlib.sha256(src.read_bytes()).hexdigest()})
     info = {'CFBundleExecutable': 'MediaGrabber', 'CFBundleIdentifier': 'local.media.grabber',
-            'CFBundleName': '视频下载', 'CFBundleDisplayName': '视频下载', 'CFBundleVersion': '3',
-            'CFBundleShortVersionString': '0.3.0', 'CFBundlePackageType': 'APPL',
+            'CFBundleName': '视频下载', 'CFBundleDisplayName': '视频下载', 'CFBundleVersion': '4',
+            'CFBundleShortVersionString': '0.3.1', 'CFBundlePackageType': 'APPL',
             'LSMinimumSystemVersion': '.'.join(map(str, min_os)), 'LSArchitecturePriority': ['arm64'],
             'NSHighResolutionCapable': True, 'NSAppTransportSecurity': {'NSAllowsLocalNetworking': True},
             'NSPrincipalClass': 'NSApplication', 'NSDocumentsFolderUsageDescription': '读取您选择的媒体或旧历史文件。',
