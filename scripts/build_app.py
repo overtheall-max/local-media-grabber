@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 STAGE = ROOT / 'runtime/standalone-build/视频下载.app'
@@ -20,6 +21,12 @@ MAGICS = {b'\xcf\xfa\xed\xfe', b'\xce\xfa\xed\xfe', b'\xca\xfe\xba\xbe', b'\xbe\
 
 
 def run(*args):
+    if args[0] == 'otool' and '(' in str(args[-1]):
+        # otool-classic treats terminal parentheses as an archive member selector.
+        with tempfile.TemporaryDirectory(prefix='media-macho-') as directory:
+            alias = Path(directory) / 'binary'
+            alias.symlink_to(Path(args[-1]).resolve())
+            return subprocess.check_output([str(a) for a in (*args[:-1], alias)], text=True, stderr=subprocess.PIPE)
     return subprocess.check_output([str(a) for a in args], text=True, stderr=subprocess.PIPE)
 
 
@@ -143,8 +150,8 @@ def main():
         manifest.append({'path': str(dest.relative_to(CONTENTS)), 'source': str(src),
                          'source_sha256': hashlib.sha256(src.read_bytes()).hexdigest()})
     info = {'CFBundleExecutable': 'MediaGrabber', 'CFBundleIdentifier': 'local.media.grabber',
-            'CFBundleName': '视频下载', 'CFBundleDisplayName': '视频下载', 'CFBundleVersion': '4',
-            'CFBundleShortVersionString': '0.3.1', 'CFBundlePackageType': 'APPL',
+            'CFBundleName': '视频下载', 'CFBundleDisplayName': '视频下载', 'CFBundleVersion': '5',
+            'CFBundleShortVersionString': '0.4.0', 'CFBundlePackageType': 'APPL',
             'LSMinimumSystemVersion': '.'.join(map(str, min_os)), 'LSArchitecturePriority': ['arm64'],
             'NSHighResolutionCapable': True, 'NSAppTransportSecurity': {'NSAllowsLocalNetworking': True},
             'NSPrincipalClass': 'NSApplication', 'NSDocumentsFolderUsageDescription': '读取您选择的媒体或旧历史文件。',
@@ -172,6 +179,16 @@ def main():
         'dependencies': sorted((d.metadata['Name'], d.version) for d in importlib.metadata.distributions(path=[str(target_site)])),
         'binaries': manifest}, ensure_ascii=False, indent=2))
     (notices / 'README.txt').write_text('Bundled Python and Python distributions retain their license metadata. FFmpeg/Homebrew notices and build receipts are included. This is a local ad-hoc signed build; no Developer ID notarization. Source references: https://www.python.org/ https://ffmpeg.org/ https://github.com/Homebrew/homebrew-core .\n')
+    browser_cache = ROOT / 'runtime/browsers'
+    if not list(browser_cache.glob('chromium-*')):
+        raise RuntimeError('Install locked Playwright Chromium into runtime/browsers before building')
+    shutil.copytree(browser_cache, resources / 'browsers', symlinks=True,
+                    ignore=shutil.ignore_patterns('.links', 'chromium_headless_shell-*'))
+    browser_manifest=[]
+    for p in (resources / 'browsers').rglob('*'):
+        if p.is_file() and not p.is_symlink():
+            browser_manifest.append({'path':str(p.relative_to(resources)), 'upstream_sha256_before_signing':hashlib.sha256(p.read_bytes()).hexdigest()})
+    (resources/'browser-manifest.json').write_text(json.dumps(browser_manifest,indent=2))
     audit(STAGE)
     run('codesign', '--force', '--deep', '--sign', '-', STAGE)
     run('codesign', '--verify', '--deep', '--strict', STAGE)
@@ -193,7 +210,19 @@ def audit(app):
         if p.is_file() and macho(p):
             for dep in dependencies(p):
                 if system(dep): continue
+                if p.is_relative_to(app / 'Contents/Resources/browsers'):
+                    ids=set(run('otool','-D',p).splitlines()[1:])
+                    if dep in ids: continue
+                    executable_dir=next((parent/'Contents/MacOS' for parent in p.parents if parent.suffix=='.app'),None)
+                    raw=dep.replace('@loader_path',str(p.parent)).replace('@executable_path',str(executable_dir))
+                    if raw.startswith('@rpath/'):
+                        candidates=[Path(rp.replace('@loader_path',str(p.parent)).replace('@executable_path',str(executable_dir)))/raw[7:] for rp in rpaths(p)]
+                    else: candidates=[Path(raw),Path(dep.replace('@loader_path',str(p.parent)).replace('@executable_path',str(p.parent)))]
+                    if not any(c.exists() and c.resolve().is_relative_to(app.resolve()) for c in candidates):
+                        raise RuntimeError(f'External browser dependency: {p}: {dep}')
+                    continue
                 if not dep.startswith('@loader_path/'):
+
                     raise RuntimeError(f'External dylib: {p}: {dep}')
                 target = (p.parent / dep.removeprefix('@loader_path/')).resolve()
                 if not target.is_relative_to(app.resolve()) or not target.exists():

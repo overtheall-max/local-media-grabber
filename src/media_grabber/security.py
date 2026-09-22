@@ -92,7 +92,9 @@ class NetworkPolicy:
         raise last or OSError('DNS 未返回可连接地址')
 
 
-def handler_for(policy: NetworkPolicy):
+def handler_for(policy: NetworkPolicy, request_context=None):
+    from .request_context import observed_headers
+    request_context = request_context or {}
     class GuardedRedirect(RedirectHandler):
         def redirect_request(self, req, fp, code, msg, headers, newurl):
             target, _ = policy.parse(newurl)
@@ -104,7 +106,14 @@ def handler_for(policy: NetworkPolicy):
                 for key in list(req.headers):
                     if key.lower() in ('authorization', 'proxy-authorization', 'cookie'):
                         del req.headers[key]
-            return super().redirect_request(req, fp, code, msg, headers, newurl)
+            redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+            if redirected is not None and request_context:
+                for key in list(redirected.headers):
+                    if key.lower() in ('cookie','authorization','referer','origin'):
+                        del redirected.headers[key]
+                for key,value in observed_headers(request_context,newurl).items():
+                    redirected.add_header(key,value)
+            return redirected
 
     class GuardedHTTPHandler(HTTPHandler):
         def connection(self, base, scheme, *args, **kwargs):
@@ -142,6 +151,11 @@ def handler_for(policy: NetworkPolicy):
 
         def _send(self, request):
             policy.parse(request.url)
+            if request_context:
+                for key in list(request.headers):
+                    if key.lower() in ('cookie','authorization','referer','origin'):
+                        del request.headers[key]
+                request.headers.update(observed_headers(request_context, request.url))
             return super()._send(request)
 
     return GuardedRH

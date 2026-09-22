@@ -71,9 +71,20 @@ class Retry(BaseModel):
 
 
 def create_app(manager: Manager, origin: str, token: str):
+    from .sniffer import Sniffer
+    sniffer = None
+    sniffer_lock = threading.Lock()
+
+    def browser_session():
+        nonlocal sniffer
+        with sniffer_lock:
+            if sniffer is None: sniffer = Sniffer(manager.engine.policy)
+            return sniffer
+
     @asynccontextmanager
     async def lifespan(app):
         yield
+        if sniffer: sniffer.close()
         manager.close()
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
@@ -203,6 +214,23 @@ def create_app(manager: Manager, origin: str, token: str):
     @app.post('/api/tasks/{id_}/retry', status_code=202)
     def retry(id_: str, body: Retry):
         return manager.retry(id_, body.url)
+
+    @app.get('/api/sniff')
+    def sniff_status():
+        return sniffer.snapshot() if sniffer else {'state':'STOPPED','error':None,'host':'','candidates':[]}
+
+    @app.post('/api/sniff/start')
+    def sniff_start(body: Analyze):
+        return browser_session().start(body.url)
+
+    @app.post('/api/sniff/stop')
+    def sniff_stop():
+        return browser_session().stop()
+
+    @app.post('/api/sniff/candidates/{id_}/analyze')
+    def sniff_analyze(id_: str):
+        candidate = browser_session().candidate(id_)
+        return manager.submit(candidate['url'], candidate['context'])
 
     @app.post('/api/history/clear')
     def clear_history(body: HistoryKind):

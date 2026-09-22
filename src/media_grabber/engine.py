@@ -28,13 +28,14 @@ class QuietLogger:
 
 
 class GuardedYDL(YoutubeDL):
-    def __init__(self, policy, params):
+    def __init__(self, policy, params, request_context=None):
+        self.request_context = request_context
         self.policy = policy
         super().__init__(params)
 
     @functools.cached_property
     def _request_director(self):
-        return self.build_request_director([handler_for(self.policy)])
+        return self.build_request_director([handler_for(self.policy, self.request_context)])
 
 
 def streams_for(fmt):
@@ -63,7 +64,8 @@ def public_format(fmt):
 
 
 class Engine:
-    def __init__(self, policy=None):
+    def __init__(self, policy=None, request_context=None):
+        self.request_context = request_context or {}
         self.policy = policy or NetworkPolicy()
 
     def ydl(self, **overrides):
@@ -75,10 +77,12 @@ class Engine:
             'check_formats': False, 'allow_unplayable_formats': False,
         }
         params.update(overrides)
-        return GuardedYDL(self.policy, params)
+        return GuardedYDL(self.policy, params, self.request_context)
 
     def analyze(self, url):
         self.policy.parse(url)
+        if self.request_context:
+            return self.analyze_observed(url)
         try:
             with self.ydl() as ydl:
                 info = ydl.extract_info(url, download=False)
@@ -114,6 +118,34 @@ class Engine:
             raise MediaError('ERR_UNSUPPORTED_SITE', '未找到可选择的媒体格式')
         info['formats'] = usable
         return info
+
+    def analyze_observed(self, url):
+        kind = self.request_context['kind']
+        title = self.request_context.get('title') or '网页媒体'
+        with self.ydl() as ydl:
+            if kind in ('hls', 'dash'):
+                with ydl.urlopen(url) as response:
+                    body = response.read(2_000_001)
+                if len(body)>2_000_000:
+                    raise MediaError('ERR_MANIFEST_INVALID','媒体清单过大')
+                raw=body.decode('utf-8','strict')
+                if re.search(r'ContentProtection|widevine|playready|skd:|KEYFORMAT=', raw, re.I):
+                    raise MediaError('ERR_DRM_DETECTED','检测到媒体保护标记，停止下载')
+                if kind=='hls' and re.search(r'#EXT-X-(?:SESSION-)?KEY:.*METHOD=(?!NONE)',raw):
+                    raise MediaError('ERR_UNSUPPORTED_SITE','暂不支持加密 HLS')
+                if kind=='dash' and re.search(r'type=["\']dynamic',raw):
+                    raise MediaError('ERR_UNSUPPORTED_SITE','暂不支持直播清单')
+                info=ydl.extract_info(url,download=False,force_generic_extractor=True)
+                if not info or info.get('is_live') or 'entries' in info:
+                    raise MediaError('ERR_UNSUPPORTED_SITE','暂不支持此媒体清单或直播')
+                info['title']=title
+                if info.get('has_drm') or any(f.get('has_drm') for f in info.get('formats',[])):
+                    raise MediaError('ERR_DRM_DETECTED','检测到受保护格式，停止下载')
+                return info
+        # MIME-verified HTTP candidate: no guessed webpage extractor or signed URL title.
+        fmt={'format_id':'observed','url':url,'ext':kind,'protocol':urlsplit(url).scheme}
+        if kind in AUDIO_EXTS: fmt.update(vcodec='none')
+        return {'id':'observed','title':title,'formats':[fmt]}
 
     def playlist(self, url, offset=0, limit=50):
         self.policy.parse(url)

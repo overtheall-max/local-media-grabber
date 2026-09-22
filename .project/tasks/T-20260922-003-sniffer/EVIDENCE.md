@@ -1,0 +1,30 @@
+# V0.4 网页嗅探验收
+
+## 版本与授权
+
+用户要求V0.4开始实施，延续免批准直接执行。BRIEF v7 / PLAN v1已联合封存，未伪造hash批准。Playwright1.63.0、pyee13.0.1、greenlet3.5.6；配套Chromium153.0.8010.12/revision1243；App0.4.0/build5，arm64/macOS26+。
+
+## 已通过
+
+- 定向回归：`pytest -q tests/test_sniffer.py tests/test_history_audio.py tests/test_api.py tests/test_core.py tests/test_v02.py tests/test_desktop_runtime.py`，66 passed，21.93秒，2条既有依赖弃用警告。
+- 后续加入嗅探DNS回退通知和显示细化后，嗅探相关7项再次通过，6.00秒。
+- 真正Chromium加载JS页面，捕获MP4、M4A、HLS、DASH，图片/分片过滤、URL去重；4类资源带网页cookie/referer下载成功，DASH手动选择音视频流并合并。数据库不含上下文/来源URL，重开要求重新嗅探。
+- 保护manifest拒绝、私网目标拒绝、跨origin重定向不传Cookie/Authorization/Referer、启动中停止正常。
+- 界面：隔离临时库执行打开网页嗅探→真实video元素加载→候选“解析并选择”→仅音频→M4A完成。未把该fixture当公网证明；初次fixture未声明UTF-8导致中文title乱码，fixture已补meta，产品使用网页实际解码标题。
+- 原生App正常启动V0.4，真实点击打开用户QQ音乐链接，包内Chromium专用窗口正常出现；主界面显示正在发现媒体。
+- 公网：MDN官方页面 https://interactive-examples.mdn.mozilla.net/pages/tabbed/video.html 使用公开CC0 flower视频，真实浏览器捕获并完整下载WEBM，ffprobe streams=[audio,video]、duration=5.059秒、bytes=554058。证据仅本地临时目录v04-public-m0253mf1/result.json，不上传媒体或带签名URL。
+- 搬移：`scripts/verify_sniffer_bundle.py`将完整App复制至项目外含中文空格路径，净化PATH/PYTHONHOME/PYTHONPATH，验证包内Playwright路径、启动包内Chromium、捕获实际媒体、包内worker输出仅audio。结果：`/private/tmp/V04 独立嗅探 cs8ze41t/result.json`。
+- 已完成包依赖闭包审计，104个原运行时Mach-O另加完整浏览器bundle；深度签名检查通过。最终构建后再补最终包证据。
+
+## 失败与边界
+
+- 前两次M4A发现失败是服务器audio/mp4a-latm别名遗漏；补齐后通过。
+- 首次DASH用自动语言选择触发正常NEEDS_SELECTION，改为与产品一致的明确手动选音视频后通过，没有放宽语言判断。
+- 初次浏览器打包审计对helper相对路径与括号文件名不兼容；修正审计工具后通过，不忽略外部依赖。
+- 额外sandbox-exec文件拒读隔离使Chromium渲染进程崩溃，硬隔离这项未通过。对照正常启动和净化环境搬移链路通过；生产Chromium沙箱仍启用，没有以关闭浏览器沙箱换通过。
+- 用户QQ音乐链接跳转songDetail/273453643后自动显示QQ/微信登录，歌曲信息加载中，未发现媒体。截至未登录验收没有完整音频下载证据。已向用户说明、保留窗口供其自行登录；不绕过登录、验证码、VIP或DRM。
+- 本版本不含持久登录、直播、Service Worker专用媒体与WebSocket拼接；不保证所有网页可下载。网页窗口是App管理的专用Chromium窗口，不宣称嵌入WKWebView。
+
+最终复核：搬移验收再次通过，证据 `/private/tmp/V04 独立嗅探 fpgdo1fu/result.json`。界面停止嗅探后候选消失、已完成音频记录保留；刷新后的完成记录显示实际00:02时长，布局截图已查看。补充过滤URL自身range/bytestart/byteend字节片段的判据，定向单元通过（1 passed），避免将明确片段当完整媒体。
+
+最终完整成品（含字节片段过滤修正）构建成功，104个运行时二进制及完整浏览器依赖审计PASS；codesign --verify --deep --strict通过。

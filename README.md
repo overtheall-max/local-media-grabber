@@ -1,4 +1,4 @@
-# 视频下载 · Local Media Grabber V0.3.1
+# 视频下载 · Local Media Grabber V0.4
 
 本机 Mac App：下载单个视频或播放列表，批量转换本地视频/音频。文件和历史都留在本机，日常操作不依赖 Agent。
 
@@ -6,7 +6,7 @@
 
 双击 **视频下载.app**，也可以把它单独拖到“应用程序”、桌面或其他目录。运行时无需项目文件夹、Python、Homebrew、FFmpeg 安装或 Agent；App 内已包含运行环境和媒体工具。
 
-本次成品为 **Apple Silicon（M 系列）/ macOS 26 及以上**，约 93 MB。最低系统要求来自实际内置二进制依赖，不能在 Intel Mac 使用。已在本机 macOS 27 实际验收，未声称其他 Mac 实机验证。当前为本地 ad-hoc 签名，未办理 Developer ID 公证，跨电脑分发的系统信任体验不在本次交付内。
+本次成品为 **Apple Silicon（M 系列）/ macOS 26 及以上**，约 588 MB（含专用浏览器）。最低系统要求来自实际内置二进制依赖，不能在 Intel Mac 使用。已在本机 macOS 27 实际验收，未声称其他 Mac 实机验证。当前为本地 ad-hoc 签名，未办理 Developer ID 公证，跨电脑分发的系统信任体验不在本次交付内。
 
 默认媒体保存到 `~/Downloads/视频下载`，可在界面改选；下载/转换保存位置分别记住。历史、设置、日志位于 `~/Library/Application Support/LocalMediaGrabber/`，与 App 所在位置无关。退出 App 会停止自己的处理任务，中断记录可重试。移动 App 前先退出，移动后再打开。
 
@@ -26,6 +26,17 @@
 
 视频模式下，分离音视频/HLS 下载保存为 MKV，采用无转码合并/重新封装。需要 MP4 等其他容器可转到格式转换页处理。
 
+## 网页嗅探
+
+1. 输入目标网页网址，点击“打开网页嗅探”。App 会打开随包提供的专用 Chromium 窗口；无需另装 Chrome。
+2. 在网页窗口正常播放视频/音频，再回到主窗口查看候选。可以手动登录网站，但不读取现有浏览器的登录态，不保存长期登录 Profile。
+3. 点击候选的“解析并选择”，选择真实可用格式与“下载视频 / 仅下载音频”，使用既有保存位置和队列下载。未知时长/画质会明确待解析，下载后显示实测时长；不把部分试听当完整歌曲。
+4. “停止嗅探”关闭网页窗口并清除候选；已加入的任务保留内存中的必要请求信息并继续处理。退出 App 后上下文失效，失败任务需要重新嗅探，不能靠旧历史恢复登录。
+
+支持常见 HTTP 视频/音频、普通 HLS 和 DASH。只发现网页实际请求过的资源，不会凭空获得网站未提供的质量。最多保留 100 个去重候选；图片、脚本和独立分片不作为完整媒体列出。保护标记阻断，暂不支持加密 HLS、直播、Service Worker 专用播放和 WebSocket 媒体拼接。网页本身限制登录/地区/VIP 时正常提示，不绕过认证或 DRM。
+
+浏览器经应用内认证代理使用既有公网连接规则，HTTPS 不解密、证书照常验证。Cookie/Authorization/带令牌的媒体 URL 仅在运行内存及 worker 私有管道中流转，不写历史和日志。签名 URL 不直接展示在候选表中。
+
 ## 格式转换（可完全离线）
 
 1. 左侧选“格式转换”，点“添加文件”，可多选不同格式；也可以按每行一个输入完整本地路径。
@@ -42,7 +53,7 @@
 
 独立 App 历史位于 `~/Library/Application Support/LocalMediaGrabber/tasks.sqlite3`（备用 CLI 默认仍为 `runtime/tasks.sqlite3`），转换输入路径和任务元数据仅保存在本机；不保存原始解析响应、Cookie 或签名媒体 URL。无法安全保存的来源在重启后需要重新输入。未完成任务在重开后标“已中断”，不自动发起下载，也不支持断点续传。失败的临时文件记录在任务中，取消会清理自己的当前临时文件，已完成媒体不删除。
 
-当前不含登录、浏览器嗅探、直播、字幕处理；不保证所有网站永久兼容。不修改系统 DNS/代理，不读取浏览器登录态。
+当前不含持久登录、直播、字幕处理；不保证所有网站永久兼容。不修改系统 DNS/代理，不读取已有浏览器登录态。
 
 ## 维护与重建
 
@@ -52,6 +63,7 @@
 python3.12 -m venv .venv
 .venv/bin/python -m pip --isolated install --cert /etc/ssl/cert.pem --index-url https://pypi.org/simple -r requirements.lock
 .venv/bin/python -m pip install --no-index --no-deps --no-build-isolation -e .
+PLAYWRIGHT_BROWSERS_PATH="$PWD/runtime/browsers" .venv/bin/python -m playwright install chromium --no-shell
 .venv/bin/python scripts/build_app.py
 ```
 
@@ -90,3 +102,5 @@ RUN_PUBLIC=1 .venv/bin/pytest -q tests/test_public.py
 独立打包证据：[任务验收记录](.project/tasks/T-20260922-001-standalone/EVIDENCE.md)。
 
 V0.3.1 清空与仅音频验收：[任务记录](.project/tasks/T-20260922-002-history-audio/EVIDENCE.md)。
+
+V0.4：[网页嗅探方案](docs/技术方案/V0.4-网页嗅探.md) · [验收证据](.project/tasks/T-20260922-003-sniffer/EVIDENCE.md)。独立浏览器搬移验收：`.venv/bin/python scripts/verify_sniffer_bundle.py`。

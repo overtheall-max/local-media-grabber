@@ -53,11 +53,11 @@ def error_details(exc):
     if '403' in text or 'forbidden' in text:
         return 'ERR_ACCESS_DENIED', '服务器拒绝访问；可重新分析，不自动重试'
     if '401' in text or 'sign in' in text or 'login required' in text:
-        return 'ERR_AUTH_REQUIRED', '资源需要认证；当前版本不使用登录态'
+        return 'ERR_AUTH_REQUIRED', '资源需要认证，请在嗅探网页中正常访问后重新捕获'
     if '404' in text:
         return 'ERR_MEDIA_NOT_FOUND', '媒体不存在或已移除'
     if 'unsupported url' in text:
-        return 'ERR_UNSUPPORTED_SITE', '此 URL 暂不支持；浏览器嗅探留待后续版本'
+        return 'ERR_UNSUPPORTED_SITE', '直接解析暂不支持此 URL，可尝试网页嗅探'
     if any(x in text for x in ('timed out', 'timeout', 'connection reset', 'temporary failure', 'dns', 'name resolution')) or re.search(r'\b50[0234]\b', text):
         return 'ERR_TRANSIENT', '网络暂时不可用，将有限重试'
     return 'ERR_DOWNLOAD_FAILED', '可用解析/下载路线仍未成功，请检查网络与网址后重试'
@@ -82,6 +82,7 @@ class Task:
 
     kind: str = 'download'
     download_mode: str = 'video'
+    sniffed: bool = False
     output_dir: str | None = None
     local_info: dict | None = None
     target_format: str | None = None
@@ -97,7 +98,7 @@ class Task:
 
     def snapshot(self):
         value = deepcopy({k: v for k, v in vars(self).items() if k not in {'source_url', 'info', 'commit'}})
-        value['requires_source'] = self.kind == 'download' and not bool(locator(self.source_url))
+        value['requires_source'] = self.kind == 'download' and (self.sniffed or not bool(locator(self.source_url)))
         return value
 
 
@@ -115,6 +116,7 @@ class Manager:
         self.lock = threading.RLock()
         self.store = Store(database or self.root / '.history' / 'tasks.sqlite3')
         self.tasks, self.playlists, self.list_sources = {}, {}, {}
+        self.request_contexts = {}
         self.pending = deque()
         self.active = {}
         self.concurrency = concurrency
@@ -174,12 +176,15 @@ class Manager:
             self.active[id_] = handle
             self.pool.submit(self._run, id_, attempt, operation, handle)
 
-    def submit(self, url):
+    def submit(self, url, request_context=None):
         self.engine.policy.parse(url)
         with self.lock:
             if self.stopping:
                 raise MediaError('ERR_BUSY', '服务正在关闭')
             task = Task(uuid.uuid4().hex, url, urlsplit(url).hostname)
+            if request_context:
+                task.sniffed = True
+                self.request_contexts[task.id] = deepcopy(request_context)
             self.tasks[task.id] = task
             self._state(task, 'RESOLVING')
             self._queue(task, 'analyze')
@@ -228,6 +233,10 @@ class Manager:
             policy = self.engine.policy
             body = {'operation': operation, 'policy': {'fixture_origins': list(policy.fixture_origins),
                     'dns_overrides': policy.dns_overrides, 'dns_mode': policy.dns_mode}}
+            if task and task.sniffed:
+                if id_ not in self.request_contexts:
+                    raise MediaError('ERR_SOURCE_REQUIRED', '网页会话已失效，请重新嗅探')
+                body['request_context'] = self.request_contexts[id_]
             if operation == 'playlist':
                 value = self.playlists[id_]
                 body.update(url=self.list_sources[id_], offset=value['offset'], limit=value['limit'])
@@ -446,7 +455,9 @@ class Manager:
             task = self.tasks[id_]
             if task.status not in TERMINAL - {'COMPLETED'} or id_ in self.active:
                 raise MediaError('ERR_BUSY', '只能重试已结束的失败或取消任务')
-            if source:
+            if task.sniffed and id_ not in self.request_contexts:
+                raise MediaError('ERR_SOURCE_REQUIRED', '网页会话已失效，请重新嗅探')
+            if source and not task.sniffed:
                 self.engine.policy.parse(source)
                 task.source_url, task.host = source, urlsplit(source).hostname
             if not task.source_url and task.kind == 'download':
@@ -467,6 +478,7 @@ class Manager:
             self.store.clear(ids)
             for id_ in ids:
                 self.tasks.pop(id_)
+                self.request_contexts.pop(id_, None)
             return {'cleared': len(ids), 'files_preserved': True}
 
     def playlist(self, url, offset=0, limit=50, id_=None):
