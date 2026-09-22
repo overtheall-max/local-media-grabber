@@ -1,5 +1,5 @@
-TASK_ID=T-20260922-002-history-audio
-TASK_PATH=.project/tasks/T-20260922-002-history-audio
+TASK_ID=NONE
+TASK_PATH=NONE
 TITLE=清空记录与仅下载音频
 STATUS=DONE
 PLAN_VERSION=v2
