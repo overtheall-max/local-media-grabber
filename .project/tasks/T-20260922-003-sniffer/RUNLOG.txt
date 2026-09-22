@@ -13,3 +13,5 @@
 2026-09-22T15:22:46+08:00 | PLAN_SEALED | hash_mode=BRIEF_PLAN_BUNDLE_V1,brief=v8-8c3abfc3a3fd34ac1d522b499ee033eae7576f3dff3591bde292d187de6ad317 | candidate=v2-e31828a58ce2e4990a49e3c22f4b286e9e4b36323079a5a3fc7935e8e462d9c5 | next=等待用户批准
 
 2026-09-22T15:59:11+08:00 | V041_VERIFIED | 用户要求左栏独立浏览器，BRIEF v8/PLAN v2封存后直接授权实施；46项回归+最终原生3项通过，WK真实登录导航/弹窗/音视频下载、会话保留/关闭、公网加载及构建签名通过；QQ253秒仍独立待验 | next=最终App与PR合流
+
+2026-09-22T16:03:55+08:00 | V041_READY_FOR_MERGE | PR #6；candidate=4e3e4d973d619f1f1edefde30bf80fab90679143；正式App内实际显示QQ登录二维码和网页；原任务记录保留；最终包依赖签名通过 | next=head核对与合流
