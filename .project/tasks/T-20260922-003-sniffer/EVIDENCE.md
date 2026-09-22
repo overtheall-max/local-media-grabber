@@ -26,3 +26,5 @@
 - 本版本不含持久登录、直播、Service Worker专用媒体与WebSocket拼接；不保证所有网页可下载。网页窗口是App管理的专用Chromium窗口，不宣称嵌入WKWebView。
 
 最终复核：搬移验收再次通过，证据 `/private/tmp/V04 独立嗅探 fpgdo1fu/result.json`。界面停止嗅探后候选消失、已完成音频记录保留；刷新后的完成记录显示实际00:02时长，布局截图已查看。补充过滤URL自身range/bytestart/byteend字节片段的判据，定向单元通过（1 passed），避免将明确片段当完整媒体。
+
+最终完整成品（含字节片段过滤修正）构建成功，104个运行时二进制及完整浏览器依赖审计PASS；codesign --verify --deep --strict通过。

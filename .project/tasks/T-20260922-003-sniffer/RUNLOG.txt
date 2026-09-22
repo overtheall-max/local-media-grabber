@@ -6,3 +6,5 @@
 2026-09-22T14:02:50+08:00 | IMPLEMENTED | 用户直接执行授权；官方Playwright1.63.0/Chromium153.0.8010.12锁定；66测试通过；M4A MIME与otool括号路径兼容修正；浏览器包初步依赖审计通过 | next=最终打包与原生/搬移验收
 
 2026-09-22T14:31:00+08:00 | VERIFIED | 原生V0.4窗口、QQ网页打开但登录限制、隔离UI完整音频流程、MDN公网554058字节5.059秒音视频、两次净化环境搬移链路通过；额外sandbox-exec冲突单列，不关闭Chromium沙箱 | next=私有PR合流
+
+2026-09-22T14:32:18+08:00 | READY_FOR_MERGE | PR=https://github.com/overtheall-max/local-media-grabber/pull/5；候选7f69cc15252b34afeadd0b29aa7d32fc0c392614；最终成品构建/签名通过 | next=最终head核对
