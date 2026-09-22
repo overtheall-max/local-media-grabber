@@ -16,7 +16,7 @@ def main():
     body = json.loads(sys.stdin.readline())
     policy = NetworkPolicy(frozenset(body['policy']['fixture_origins']), body['policy']['dns_overrides'], body['policy']['dns_mode'],
                            on_notice=lambda message: emit('notice', message=message))
-    engine = Engine(policy)
+    engine = Engine(policy, body.get('request_context'))
     try:
         if body['operation'] == 'convert':
             from .conversion import inspect, convert

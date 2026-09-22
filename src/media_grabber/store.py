@@ -63,7 +63,7 @@ class Store:
         value['formats'] = [f for f in task.formats if f['format_id'] in task.selection]  # curated selected metadata only
         with self.lock, self.db:
             self.db.execute('INSERT INTO downloads VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot,source=excluded.source',
-                            (task.id, json.dumps(value, ensure_ascii=False), locator(task.source_url)))
+                            (task.id, json.dumps(value, ensure_ascii=False), None if task.sniffed else locator(task.source_url)))
             self.db.execute('INSERT OR REPLACE INTO attempts VALUES(?,?,?,?)',
                             (task.id, task.attempt, task.status, json.dumps(task.error)))
 

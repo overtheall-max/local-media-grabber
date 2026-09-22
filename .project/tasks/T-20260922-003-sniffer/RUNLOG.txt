@@ -1,0 +1,8 @@
+# 只追加批准、阶段切换、验证、外部动作、阻塞和收尾事件。
+
+2026-09-22T13:50:26+08:00 | TASK_STARTED | 建立任务规划记录；未创建Git任务分支，未修改项目内容 | base=25704bbe83ccbdd49293e7672df1bad0e8b6c121,brief=.project/BRIEF.md | next=完成需求与技术方案分析，展示取舍并写入PLAN采用决定和人机分工，再运行plan-seal
+2026-09-22T13:52:24+08:00 | PLAN_SEALED | hash_mode=BRIEF_PLAN_BUNDLE_V1,brief=v7-2825c67ed5b24f1713d99541d7704dd410218025dd2dedee1bb0df1a168fcf1e | candidate=v1-9549529e6ec96bea18fdf0816529135cb17ddd9cf9ca1500067a2b134ca54568 | next=等待用户批准
+
+2026-09-22T14:02:50+08:00 | IMPLEMENTED | 用户直接执行授权；官方Playwright1.63.0/Chromium153.0.8010.12锁定；66测试通过；M4A MIME与otool括号路径兼容修正；浏览器包初步依赖审计通过 | next=最终打包与原生/搬移验收
+
+2026-09-22T14:31:00+08:00 | VERIFIED | 原生V0.4窗口、QQ网页打开但登录限制、隔离UI完整音频流程、MDN公网554058字节5.059秒音视频、两次净化环境搬移链路通过；额外sandbox-exec冲突单列，不关闭Chromium沙箱 | next=私有PR合流
