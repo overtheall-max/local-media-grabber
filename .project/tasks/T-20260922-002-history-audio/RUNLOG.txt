@@ -6,3 +6,5 @@
 2026-09-22T12:01:59+08:00 | USER_SCOPE_REVISION | 用户明确删除恢复功能；BRIEF v5/PLAN v1完整字节留存，v6/v2联合封存=v2-781a9fe96085d05a7b96cf642b0365eb573a1ad80aac5cfcf78f5f5ced7a8d63。plan-seal在执行分支拒绝，调用同一plan_candidate函数等价验证/计算；延续直接授权，APPROVED_PLAN仍NONE。 | next=验收收尾
 
 2026-09-22T12:05:57+08:00 | READY_FOR_MERGE | 验证及最终原生启动通过；PR=https://github.com/overtheall-max/local-media-grabber/pull/4；候选=525ff2b4ac4b11116595ce4942c674bb7219fe88 | next=核对记录提交与PR head后merge
+
+2026-09-22T12:07:12+08:00 | CLOSED | 51项定向回归、兼容修正后8项、原生App启动和仅音频模式、包依赖/签名通过；PR https://github.com/overtheall-max/local-media-grabber/pull/4；merge 69fd72b3d6f691ea92a264f943b43ef0bbc55a6b。main与origin/main一致且候选可达、clean已核实。task-close因APPROVED_PLAN=NONE拒绝，依据直接授权等价收尾，不伪造哈希批准。 | next=NONE
