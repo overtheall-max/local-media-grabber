@@ -21,7 +21,7 @@ import threading
 import uuid
 from urllib.parse import urlsplit
 
-from .engine import Engine, public_format, streams_for
+from .engine import Engine, public_format, streams_for, audio_possible
 from .media import MediaError, merge, remux, probe, publish
 from .security import PolicyError
 
@@ -81,6 +81,7 @@ class Task:
     events: list = field(default_factory=list)
 
     kind: str = 'download'
+    download_mode: str = 'video'
     output_dir: str | None = None
     local_info: dict | None = None
     target_format: str | None = None
@@ -184,12 +185,21 @@ class Manager:
             self._queue(task, 'analyze')
             return task.snapshot()
 
-    def start(self, task_id, ids, output=None):
+    def start(self, task_id, ids, output=None, mode=None):
         with self.lock:
             task = self.tasks[task_id]
             if task.status not in ('READY', 'NEEDS_SELECTION'):
                 raise MediaError('ERR_BUSY', '任务尚未就绪或已入队')
-            self.engine.select({'formats': task.formats}, ids)
+            mode = mode or task.download_mode
+            if mode not in ('video', 'audio'):
+                raise MediaError('ERR_INVALID_FORMAT', '下载内容必须为视频或音频')
+            chosen = self.engine.select({'formats': task.formats}, ids)
+            if mode == 'audio' and (len(chosen) != 1 or not audio_possible(chosen[0])):
+                raise MediaError('ERR_INVALID_FORMAT', '仅音频模式请选择一个含音频的格式')
+            if mode == 'video' and not any('video' in streams_for(f) for f in chosen):
+                raise MediaError('ERR_INVALID_FORMAT', '请选择视频格式，或切换仅音频模式')
+            task.download_mode = mode
+            task.selection_policy = {}
             task.output_dir = str(self.output_path(output))
             task.selection = list(ids)
             task.selection_signature = [{k: f.get(k) for k in ('format_id','height','language','original_audio','streams','ext')}
@@ -224,7 +234,7 @@ class Manager:
             else:
                 body.update(url=task.source_url, selection=[] if task.selection_policy else task.selection,
                             signature=task.selection_signature, selection_policy=task.selection_policy, work=str(work),
-                            source=(task.local_info or {}).get('path'), target=task.target_format)
+                            source=(task.local_info or {}).get('path'), target=task.target_format, mode=task.download_mode)
             with self.lock:
                 if handle['cancel']:
                     return
@@ -336,8 +346,8 @@ class Manager:
 
     def _automatic_retry(self, id_, attempt, operation):
         with self.lock:
-            task = self.tasks[id_]
-            if self.stopping or task.attempt != attempt or task.status != 'RETRY_WAIT':
+            task = self.tasks.get(id_)
+            if task is None or self.stopping or task.attempt != attempt or task.status != 'RETRY_WAIT':
                 return
             task.error = None
             self._state(task, 'QUEUED' if operation in ('download', 'convert') else 'RESOLVING')
@@ -447,6 +457,18 @@ class Manager:
             self._queue(task, operation)
             return task.snapshot()
 
+    def clear_history(self, kind='download'):
+        if kind not in ('download', 'convert'):
+            raise MediaError('ERR_INVALID_HISTORY', '无效记录类型')
+        with self.lock:
+            pending = {p[0] for p in self.pending}
+            ids = [t.id for t in self.tasks.values() if t.kind == kind and t.status in TERMINAL
+                   and t.id not in self.active and t.id not in pending]
+            self.store.clear(ids)
+            for id_ in ids:
+                self.tasks.pop(id_)
+            return {'cleared': len(ids), 'files_preserved': True}
+
     def playlist(self, url, offset=0, limit=50, id_=None):
         self.engine.policy.parse(url)
         with self.lock:
@@ -483,6 +505,10 @@ class Manager:
                     chosen = [f for f in task.formats if f['format_id'] in task.selection]
                     if chosen:
                         item['ext'] = 'mkv' if len(chosen) > 1 or chosen[0]['protocol'] in ('m3u8','m3u8_native') else chosen[0]['ext']
+                    if task.result:
+                        item['ext'] = Path(task.result['path']).suffix.lstrip('.')
+                    elif task.download_mode == 'audio' and chosen and ('video' in chosen[0]['streams'] or chosen[0]['protocol'] in ('m3u8','m3u8_native')):
+                        item['ext'] = 'm4a'
                     if task.duration:
                         item['duration'] = task.duration
             counts = {}
@@ -493,12 +519,14 @@ class Manager:
             return value
 
     def enqueue(self, id_, item_ids, key, policy, output=None):
+        if policy.get('mode', 'video') not in ('video', 'audio'):
+            raise MediaError('ERR_INVALID_FORMAT', '无效下载内容')
         with self.lock:
             existing = self.store.batch(key)
             if existing:
                 if existing[0] != id_:
                     raise MediaError('ERR_BUSY', '批次标识已被其他列表使用')
-                return [self.get(i) for i in existing[1]]
+                return [self.get(i) for i in existing[1] if i in self.tasks]
             entries = {i['id']: i for i in self.playlists[id_]['entries']}
             if not item_ids or len(item_ids) != len(set(item_ids)) or any(i not in entries or not entries[i]['available'] for i in item_ids):
                 raise MediaError('ERR_INVALID_LIST', '请选择列表中可用的条目')
@@ -508,7 +536,7 @@ class Manager:
             for id_item in item_ids:
                 item = entries[id_item]
                 task = Task(uuid.uuid4().hex, item['source_url'], urlsplit(item['source_url']).hostname,
-                            title=item['title'], parent_id=id_, item_id=id_item, selection_policy=policy, output_dir=str(self.output_path(output)))
+                            title=item['title'], download_mode=policy.get('mode', 'video'), parent_id=id_, item_id=id_item, selection_policy=policy, output_dir=str(self.output_path(output)))
                 self.tasks[task.id] = task
                 self._state(task, 'QUEUED')
                 # Persist batch before any worker can finish, under the coordinator lock.

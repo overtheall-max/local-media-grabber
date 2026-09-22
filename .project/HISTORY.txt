@@ -11,3 +11,5 @@
 2026-09-22T00:40:25+08:00 | TASK_STARTED | T-20260922-001-standalone 独立可移动 Mac App | plan=v1,base=a8459dc88df389b28fe6237c3a37aadd800f9480
 2026-09-22T00:41:48+08:00 | PLAN_SEALED | T-20260922-001-standalone | candidate=v1-181d2a466c878ecb83d18abc81d5914547335ff6888a18d0707a8467d80a5372
 2026-09-22T00:56:39.235659+08:00 | T-20260922-001-standalone | DONE | 可移动独立Apple Silicon Mac App | https://github.com/overtheall-max/local-media-grabber/pull/3 | 774b2be95d139ed41a07f8a3f8454a7c5087de14
+2026-09-22T11:49:24+08:00 | TASK_STARTED | T-20260922-002-history-audio 清空记录与仅下载音频 | plan=v1,base=6857c17c7fcf048d44d90762241ae8dff522fcea
+2026-09-22T11:50:26+08:00 | PLAN_SEALED | T-20260922-002-history-audio | candidate=v1-0f68c7be1eec160b0a5153c9661d3415423409d47d1b89b7d04015a0e8490fb0

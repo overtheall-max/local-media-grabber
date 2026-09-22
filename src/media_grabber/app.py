@@ -10,6 +10,7 @@ import secrets
 import shutil
 import socket
 import threading
+from typing import Literal
 import webbrowser
 
 from fastapi import FastAPI, Request, Query
@@ -31,6 +32,7 @@ class Analyze(BaseModel):
 
 
 class Selection(BaseModel):
+    mode: Literal['video', 'audio'] | None = None
     format_ids: list[str] = Field(min_length=1, max_length=2)
     output: str | None = Field(default=None, max_length=4096)
 
@@ -42,6 +44,7 @@ class ListRequest(Analyze):
 
 
 class Enqueue(BaseModel):
+    mode: Literal['video', 'audio'] = 'video'
     item_ids: list[str] = Field(min_length=1, max_length=1000)
     key: str = Field(min_length=1, max_length=100)
     height: int = Field(default=720, ge=144, le=4320)
@@ -59,6 +62,9 @@ class ConversionEntry(BaseModel):
 class ConversionBatch(BaseModel):
     entries: list[ConversionEntry] = Field(min_length=1, max_length=200)
     output: str | None = Field(default=None, max_length=4096)
+
+class HistoryKind(BaseModel):
+    kind: Literal['download', 'convert'] = 'download'
 
 class Retry(BaseModel):
     url: str | None = Field(default=None, max_length=8192)
@@ -157,7 +163,7 @@ def create_app(manager: Manager, origin: str, token: str):
 
     @app.post('/api/tasks/{task_id}/download', status_code=202)
     def download(task_id: str, body: Selection):
-        return manager.start(task_id, body.format_ids, body.output)
+        return manager.start(task_id, body.format_ids, body.output, body.mode)
 
     @app.post('/api/playlists/analyze', status_code=202)
     def list_analyze(body: ListRequest):
@@ -174,7 +180,7 @@ def create_app(manager: Manager, origin: str, token: str):
 
     @app.post('/api/playlists/{id_}/enqueue', status_code=202)
     def enqueue(id_: str, body: Enqueue):
-        return manager.enqueue(id_, body.item_ids, body.key, {'height': body.height, 'language': body.language}, body.output)
+        return manager.enqueue(id_, body.item_ids, body.key, {'height': body.height, 'language': body.language, 'mode': body.mode}, body.output)
 
     @app.post('/api/playlists/{id_}/retry-failed', status_code=202)
     def retry_failed(id_: str):
@@ -197,6 +203,10 @@ def create_app(manager: Manager, origin: str, token: str):
     @app.post('/api/tasks/{id_}/retry', status_code=202)
     def retry(id_: str, body: Retry):
         return manager.retry(id_, body.url)
+
+    @app.post('/api/history/clear')
+    def clear_history(body: HistoryKind):
+        return manager.clear_history(body.kind)
 
     @app.get('/api/history')
     def history(offset: int = Query(default=0, ge=0), limit: int = Query(default=50, ge=1, le=200)):
