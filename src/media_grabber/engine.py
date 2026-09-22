@@ -145,7 +145,7 @@ class Engine:
         # MIME-verified HTTP candidate: no guessed webpage extractor or signed URL title.
         fmt={'format_id':'observed','url':url,'ext':kind,'protocol':urlsplit(url).scheme}
         if kind in AUDIO_EXTS: fmt.update(vcodec='none')
-        return {'id':'observed','title':title,'formats':[fmt]}
+        return {'id':'observed','title':title,'duration':self.request_context.get('duration'),'formats':[fmt]}
 
     def playlist(self, url, offset=0, limit=50):
         self.policy.parse(url)
