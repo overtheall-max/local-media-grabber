@@ -8,3 +8,5 @@
 2026-09-22T14:31:00+08:00 | VERIFIED | 原生V0.4窗口、QQ网页打开但登录限制、隔离UI完整音频流程、MDN公网554058字节5.059秒音视频、两次净化环境搬移链路通过；额外sandbox-exec冲突单列，不关闭Chromium沙箱 | next=私有PR合流
 
 2026-09-22T14:32:18+08:00 | READY_FOR_MERGE | PR=https://github.com/overtheall-max/local-media-grabber/pull/5；候选7f69cc15252b34afeadd0b29aa7d32fc0c392614；最终成品构建/签名通过 | next=最终head核对
+
+2026-09-22T14:37:20+08:00 | MERGED_TARGET_BLOCKED | PR #5 merge=619244367bfcd25a59bff49ba94d52c44bdd6317；main同步且候选可达；用户目标音频253秒，QQ页面未提供可捕获媒体；5.059秒MDN和2秒fixture不是目标音频 | next=正常网页播放可用后继续目标验收

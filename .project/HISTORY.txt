@@ -17,3 +17,4 @@
 2026-09-22T12:07:12+08:00 | T-20260922-002-history-audio | DONE | 51项定向回归、兼容修正后8项、原生App启动和仅音频模式、包依赖/签名通过；PR https://github.com/overtheall-max/local-media-grabber/pull/4；merge 69fd72b3d6f691ea92a264f943b43ef0bbc55a6b
 2026-09-22T13:50:26+08:00 | TASK_STARTED | T-20260922-003-sniffer V0.4 网页媒体嗅探 | plan=v1,base=25704bbe83ccbdd49293e7672df1bad0e8b6c121
 2026-09-22T13:52:24+08:00 | PLAN_SEALED | T-20260922-003-sniffer | candidate=v1-9549529e6ec96bea18fdf0816529135cb17ddd9cf9ca1500067a2b134ca54568
+2026-09-22T14:37:20+08:00 | T-20260922-003-sniffer | MERGED_TARGET_BLOCKED | V0.4功能已合流；QQ目标预期253秒尚未下载验证 | merge=619244367bfcd25a59bff49ba94d52c44bdd6317
