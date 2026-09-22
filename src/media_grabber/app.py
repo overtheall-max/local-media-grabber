@@ -70,8 +70,33 @@ class Retry(BaseModel):
     url: str | None = Field(default=None, max_length=8192)
 
 
+class BrowserCookie(BaseModel):
+    name: str = Field(max_length=4096)
+    value: str = Field(max_length=16384)
+    domain: str = Field(max_length=253)
+    path: str = Field(default='/', max_length=8192)
+    secure: bool = False
+    expires: float = -1
+
+class BrowserMedia(BaseModel):
+    url: str = Field(max_length=8192)
+    mime: str = Field(default='', max_length=200)
+    title: str = Field(default='', max_length=200)
+    referer: str = Field(default='', max_length=8192)
+    duration: float | None = Field(default=None, ge=0, le=604800)
+    headers: dict[str, str] = Field(default_factory=dict, max_length=4)
+
+class BrowserAnalysis(BaseModel):
+    entries: list[BrowserMedia] = Field(max_length=100)
+    cookies: list[BrowserCookie] = Field(max_length=3000)
+    user_agent: str = Field(default='', max_length=1024)
+
+
 def create_app(manager: Manager, origin: str, token: str):
     from .sniffer import Sniffer
+    from .native_sniffer import NativeSniffer
+    native_sniffer = NativeSniffer(manager.engine.policy)
+    sniff_mode = "native"
     sniffer = None
     sniffer_lock = threading.Lock()
 
@@ -85,6 +110,7 @@ def create_app(manager: Manager, origin: str, token: str):
     async def lifespan(app):
         yield
         if sniffer: sniffer.close()
+        native_sniffer.close()
         manager.close()
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
@@ -217,19 +243,37 @@ def create_app(manager: Manager, origin: str, token: str):
 
     @app.get('/api/sniff')
     def sniff_status():
+        if sniff_mode == 'native': return native_sniffer.snapshot()
         return sniffer.snapshot() if sniffer else {'state':'STOPPED','error':None,'host':'','candidates':[]}
 
     @app.post('/api/sniff/start')
     def sniff_start(body: Analyze):
+        nonlocal sniff_mode
+        sniff_mode = 'chromium'
         return browser_session().start(body.url)
 
     @app.post('/api/sniff/stop')
     def sniff_stop():
-        return browser_session().stop()
+        native_sniffer.close()
+        if sniffer: sniffer.stop()
+        return native_sniffer.snapshot()
+
+    @app.post('/api/sniff/native/start')
+    def native_start():
+        nonlocal sniff_mode
+        sniff_mode = 'native'
+        return native_sniffer.start()
+
+    @app.post('/api/sniff/native/analyze')
+    def native_analyze(body: BrowserAnalysis):
+        nonlocal sniff_mode
+        sniff_mode = 'native'
+        return native_sniffer.analyze([e.model_dump() for e in body.entries],
+                                     [c.model_dump() for c in body.cookies], body.user_agent)
 
     @app.post('/api/sniff/candidates/{id_}/analyze')
     def sniff_analyze(id_: str):
-        candidate = browser_session().candidate(id_)
+        candidate = native_sniffer.candidate(id_) if sniff_mode == 'native' else browser_session().candidate(id_)
         return manager.submit(candidate['url'], candidate['context'])
 
     @app.post('/api/history/clear')

@@ -2,6 +2,7 @@ import Cocoa
 import WebKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler, WKNavigationDelegate, NSWindowDelegate {
+    lazy var mediaBrowser = MediaBrowser(owner: self)
     var window: NSWindow!
     var web: WKWebView!
     var service: Process?
@@ -35,7 +36,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1220, height: 820),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "视频下载"; window.minSize = NSSize(width: 880, height: 620)
-        window.contentView = web; window.delegate = self; window.center(); window.makeKeyAndOrderFront(nil)
+        let container = NSView(frame: window.contentLayoutRect)
+        container.wantsLayer = true
+        web.frame = container.bounds; web.autoresizingMask = [.width, .height]
+        container.addSubview(web); window.contentView = container
+        window.delegate = self; window.center(); window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         web.loadHTMLString("<html><body style='font:18px -apple-system;background:#f6f8fc;padding:60px'>正在启动视频下载…</body></html>", baseURL: nil)
         startService()
@@ -143,6 +148,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
               message.frameInfo.securityOrigin.port == origin?.port,
               let body = message.body as? [String: Any], let id = body["id"] as? String,
               let action = body["action"] as? String else { return }
+        if action == "browserLayout" { mediaBrowser.place(body); return }
+        if action == "browserNavigate", let url=body["url"] as? String { mediaBrowser.open(url); return }
+        if action == "browserCommand", let command=body["command"] as? String { mediaBrowser.command(command); return }
         if action == "reveal", let path = body["path"] as? String {
             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]); respond(id, []); return
         }
@@ -170,7 +178,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKScriptMessageHandler
         return .terminateLater
     }
 }
-let app = NSApplication.shared
-let delegate = AppDelegate()
-app.delegate = delegate
-app.run()
+@main
+struct Launcher {
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.run()
+    }
+}

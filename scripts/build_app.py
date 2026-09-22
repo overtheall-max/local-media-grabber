@@ -150,15 +150,15 @@ def main():
         manifest.append({'path': str(dest.relative_to(CONTENTS)), 'source': str(src),
                          'source_sha256': hashlib.sha256(src.read_bytes()).hexdigest()})
     info = {'CFBundleExecutable': 'MediaGrabber', 'CFBundleIdentifier': 'local.media.grabber',
-            'CFBundleName': '视频下载', 'CFBundleDisplayName': '视频下载', 'CFBundleVersion': '5',
-            'CFBundleShortVersionString': '0.4.0', 'CFBundlePackageType': 'APPL',
+            'CFBundleName': '视频下载', 'CFBundleDisplayName': '视频下载', 'CFBundleVersion': '6',
+            'CFBundleShortVersionString': '0.4.1', 'CFBundlePackageType': 'APPL',
             'LSMinimumSystemVersion': '.'.join(map(str, min_os)), 'LSArchitecturePriority': ['arm64'],
             'NSHighResolutionCapable': True, 'NSAppTransportSecurity': {'NSAllowsLocalNetworking': True},
             'NSPrincipalClass': 'NSApplication', 'NSDocumentsFolderUsageDescription': '读取您选择的媒体或旧历史文件。',
             'NSDownloadsFolderUsageDescription': '保存您下载和转换的媒体。'}
     (CONTENTS / 'Info.plist').write_bytes(plistlib.dumps(info))
     run('swiftc', '-O', '-target', 'arm64-apple-macos' + info['LSMinimumSystemVersion'],
-        '-module-cache-path', ROOT / 'runtime/swift-cache', ROOT / 'desktop/Main.swift',
+        '-module-cache-path', ROOT / 'runtime/swift-cache', ROOT / 'desktop/Main.swift', ROOT / 'desktop/Browser.swift',
         '-o', bins / 'MediaGrabber', '-framework', 'Cocoa', '-framework', 'WebKit')
     # Include installed upstream license notices and local source/build provenance.
     notices = resources / 'Licenses'; notices.mkdir()
@@ -179,6 +179,7 @@ def main():
         'dependencies': sorted((d.metadata['Name'], d.version) for d in importlib.metadata.distributions(path=[str(target_site)])),
         'binaries': manifest}, ensure_ascii=False, indent=2))
     (notices / 'README.txt').write_text('Bundled Python and Python distributions retain their license metadata. FFmpeg/Homebrew notices and build receipts are included. This is a local ad-hoc signed build; no Developer ID notarization. Source references: https://www.python.org/ https://ffmpeg.org/ https://github.com/Homebrew/homebrew-core .\n')
+    shutil.copy2(ROOT / 'desktop/MediaObserver.js', resources / 'MediaObserver.js')
     browser_cache = ROOT / 'runtime/browsers'
     if not list(browser_cache.glob('chromium-*')):
         raise RuntimeError('Install locked Playwright Chromium into runtime/browsers before building')
