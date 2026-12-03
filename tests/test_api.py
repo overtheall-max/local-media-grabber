@@ -37,3 +37,16 @@ def test_page_security_headers(client):
     assert "frame-ancestors 'none'" in r.headers['content-security-policy']
     assert client.get('/app.js').status_code == 200
     assert client.get('/../pyproject.toml').status_code == 404
+
+
+def test_stopping_sniffer_does_not_close_audio_workspaces(client, monkeypatch):
+    from media_grabber.audio import AudioWorkspace
+    from media_grabber.dictation import Dictation
+    closed = []
+    monkeypatch.setattr(AudioWorkspace, 'close', lambda self: closed.append('audio'))
+    monkeypatch.setattr(Dictation, 'close', lambda self: closed.append('dictation'))
+    h = {'Authorization': 'Bearer test-session', 'Origin': 'http://127.0.0.1:8765', 'X-CSRF-Token': 'test-session'}
+    assert client.post('/api/sniff/stop', headers=h, json={}).status_code == 200
+    assert closed == []
+    # A closed AudioWorkspace rejects even reset until the entire App restarts.
+    assert client.post('/api/audio/reset', headers=h, json={}).status_code == 200

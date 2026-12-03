@@ -13,9 +13,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from sign_app import require_signing_identity, sign
 
 ROOT = Path(__file__).resolve().parents[1]
-STAGE = ROOT / 'runtime/standalone-build/视频下载.app'
+STAGE = ROOT / 'runtime/standalone-build/夜之主的工具箱.app'
 CONTENTS = STAGE / 'Contents'
 MAGICS = {b'\xcf\xfa\xed\xfe', b'\xce\xfa\xed\xfe', b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca'}
 
@@ -49,6 +50,7 @@ def system(path):
 
 def main():
     assert sys.version_info[:2] == (3, 12), 'Build with project .venv/bin/python'
+    require_signing_identity()
     assert run('uname', '-m').strip() == 'arm64'
     if STAGE.exists():
         shutil.rmtree(STAGE)  # Only the deterministic disposable build stage.
@@ -150,16 +152,18 @@ def main():
         manifest.append({'path': str(dest.relative_to(CONTENTS)), 'source': str(src),
                          'source_sha256': hashlib.sha256(src.read_bytes()).hexdigest()})
     info = {'CFBundleExecutable': 'MediaGrabber', 'CFBundleIdentifier': 'local.media.grabber',
-            'CFBundleName': '视频下载', 'CFBundleDisplayName': '视频下载', 'CFBundleVersion': '6',
-            'CFBundleShortVersionString': '0.4.1', 'CFBundlePackageType': 'APPL',
+            'CFBundleName': '夜之主的工具箱', 'CFBundleDisplayName': '夜之主的工具箱', 'CFBundleVersion': '30',
+            'CFBundleShortVersionString': '0.8.4', 'CFBundlePackageType': 'APPL',
             'LSMinimumSystemVersion': '.'.join(map(str, min_os)), 'LSArchitecturePriority': ['arm64'],
-            'NSHighResolutionCapable': True, 'NSAppTransportSecurity': {'NSAllowsLocalNetworking': True},
-            'NSPrincipalClass': 'NSApplication', 'NSDocumentsFolderUsageDescription': '读取您选择的媒体或旧历史文件。',
+            'CFBundleIconFile': 'NightLordsIcon', 'NSHighResolutionCapable': True, 'NSAppTransportSecurity': {'NSAllowsLocalNetworking': True},
+            'NSPrincipalClass': 'NSApplication', 'NSMicrophoneUsageDescription': '仅在您点击开始听写后采集麦克风，在本机识别文字，不上传录音。', 'NSDocumentsFolderUsageDescription': '读取您选择的媒体或旧历史文件。',
             'NSDownloadsFolderUsageDescription': '保存您下载和转换的媒体。'}
+    shutil.copy2(ROOT / 'desktop/assets/AppIcon.icns', resources / 'AppIcon.icns')
+    shutil.copy2(ROOT / 'desktop/assets/NightLordsIcon.icns', resources / 'NightLordsIcon.icns')
     (CONTENTS / 'Info.plist').write_bytes(plistlib.dumps(info))
     run('swiftc', '-O', '-target', 'arm64-apple-macos' + info['LSMinimumSystemVersion'],
-        '-module-cache-path', ROOT / 'runtime/swift-cache', ROOT / 'desktop/Main.swift', ROOT / 'desktop/Browser.swift',
-        '-o', bins / 'MediaGrabber', '-framework', 'Cocoa', '-framework', 'WebKit')
+        '-module-cache-path', ROOT / 'runtime/swift-cache', ROOT / 'desktop/Main.swift', ROOT / 'desktop/Browser.swift', ROOT / 'desktop/AudioCapture.swift',
+        '-o', bins / 'MediaGrabber', '-framework', 'Cocoa', '-framework', 'WebKit', '-framework', 'ScreenCaptureKit', '-framework', 'AVFoundation')
     # Include installed upstream license notices and local source/build provenance.
     notices = resources / 'Licenses'; notices.mkdir()
     for name, original in [('Python', base / 'LICENSE.txt')]:
@@ -178,7 +182,7 @@ def main():
         'minimum_macos': info['LSMinimumSystemVersion'], 'python': sys.version,
         'dependencies': sorted((d.metadata['Name'], d.version) for d in importlib.metadata.distributions(path=[str(target_site)])),
         'binaries': manifest}, ensure_ascii=False, indent=2))
-    (notices / 'README.txt').write_text('Bundled Python and Python distributions retain their license metadata. FFmpeg/Homebrew notices and build receipts are included. This is a local ad-hoc signed build; no Developer ID notarization. Source references: https://www.python.org/ https://ffmpeg.org/ https://github.com/Homebrew/homebrew-core .\n')
+    (notices / 'README.txt').write_text('Bundled Python and Python distributions retain their license metadata. FFmpeg/Homebrew notices and build receipts are included. This is a local development build signed with the existing certificate-pinned identity; no Developer ID notarization. Source references: https://www.python.org/ https://ffmpeg.org/ https://github.com/Homebrew/homebrew-core .\n')
     shutil.copy2(ROOT / 'desktop/MediaObserver.js', resources / 'MediaObserver.js')
     browser_cache = ROOT / 'runtime/browsers'
     if not list(browser_cache.glob('chromium-*')):
@@ -192,15 +196,20 @@ def main():
     (resources/'browser-manifest.json').write_text(json.dumps(browser_manifest,indent=2))
     audit(STAGE)
     run('codesign', '--force', '--deep', '--sign', '-', STAGE)
+    sign(STAGE)
     run('codesign', '--verify', '--deep', '--strict', STAGE)
-    product = ROOT / '视频下载.app'
-    backup = ROOT / '.project/backups/agent-created/project-launcher-v02.app'
+    product = ROOT / '夜之主的工具箱.app'
+    previous = STAGE.parent / 'replacing.app'
+    if previous.exists():
+        raise RuntimeError('存在未完成替换的 App，请先检查 runtime/standalone-build/replacing.app')
     if product.exists():
-        if not backup.exists():
-            backup.parent.mkdir(parents=True, exist_ok=True); product.rename(backup)
-        else:
-            shutil.rmtree(product)  # Generated product only, after successful staged build.
-    shutil.copytree(STAGE, product, symlinks=True)
+        product.rename(previous)
+    try:
+        STAGE.rename(product)
+    except Exception:
+        if previous.exists(): previous.rename(product)
+        raise
+    if previous.exists(): shutil.rmtree(previous)
     print(json.dumps({'app': str(product), 'minimum_macos': info['LSMinimumSystemVersion'], 'binaries': len(sources)}, ensure_ascii=False))
 
 

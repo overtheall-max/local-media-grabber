@@ -1,3 +1,7 @@
+# project-workflow:graphify:begin
+graphify-out/
+# project-workflow:graphify:end
+
 .DS_Store
 __pycache__/
 *.py[cod]
@@ -18,4 +22,7 @@ runtime/
 downloads/
 *.egg-info/
 
-视频下载.app/
+铁语.app/
+
+模型/
+夜之主的工具箱.app/

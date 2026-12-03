@@ -3,11 +3,10 @@ import json
 from pathlib import Path
 import subprocess
 
-from .media import MediaError, run_tool, probe
+from .media import MediaError, run_tool, probe, DEMUXERS
 
 TARGETS = ('mp4', 'mkv', 'mov', 'avi', 'webm', 'mp3', 'm4a', 'wav', 'flac')
 AUDIO = {'mp3', 'm4a', 'wav', 'flac'}
-DEMUXERS = 'mov,matroska,webm,avi,flv,mpeg,mpegts,ogg,asf,mp3,wav,flac,aac,ac3,aiff'
 
 
 def inspect(path):

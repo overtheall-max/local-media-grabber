@@ -44,7 +44,6 @@ try:
     downloaded=wait(t['id'],TERMINAL)
     assert downloaded['status']=='COMPLETED',downloaded
     print('BUNDLED_PUBLIC_DOWNLOAD=PASS',flush=True)
-    (base/'result.json').write_text(json.dumps({'denied_paths':blocked,'python':sys.executable,'conversions':result,'download':downloaded},ensure_ascii=False,indent=2))
 finally:m.close()
 restored=Manager(base/'output',Engine(),database=base/'history.sqlite3')
 assert sum(t['status']=='COMPLETED' for t in restored.all())==10
@@ -56,18 +55,18 @@ print('BUNDLED_HISTORY_RESTART=PASS',flush=True)
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--app',type=Path,required=True);args=parser.parse_args()
     root=args.app.resolve().parent
-    work=Path(tempfile.mkdtemp(prefix='独立 App 验收 ',dir='/private/tmp'))
-    moved=work/'移动后的 视频下载.app';shutil.copytree(args.app,moved,symlinks=True)
-    c=moved/'Contents'; denied=[str(root),'/opt/homebrew','/Library/Frameworks/Python.framework']
-    profile=work/'isolation.sb'
-    profile.write_text('(version 1)\n(allow default)\n'+''.join('(deny file-read* (subpath '+json.dumps(p,ensure_ascii=False)+'))\n' for p in denied))
-    script=work/'acceptance.py';script.write_text(CHECK)
-    env={'HOME':str(Path.home()),'LANG':'en_US.UTF-8','PATH':str(c/'MacOS')+':/usr/bin:/bin',
-         'PYTHONHOME':str(c/'Resources/python'),'PYTHONPATH':str(c/'Resources/app'),
-         'PYTHONNOUSERSITE':'1','PYTHONSAFEPATH':'1','PYTHONDONTWRITEBYTECODE':'1',
-         'DENIED_PATHS':json.dumps(denied)}
-    print('RELOCATED_APP='+str(moved),flush=True)
-    subprocess.run(['/usr/bin/sandbox-exec','-f',str(profile),str(c/'MacOS/python3'),str(script)],cwd=work,env=env,check=True)
-    print('EVIDENCE='+str(work/'result.json'))
+    with tempfile.TemporaryDirectory(prefix='独立App验证-', dir='/private/tmp') as directory:
+        work=Path(directory)
+        moved=work/'移动后的 铁语.app';shutil.copytree(args.app,moved,symlinks=True)
+        c=moved/'Contents'; denied=[str(root),'/opt/homebrew','/Library/Frameworks/Python.framework']
+        profile=work/'isolation.sb'
+        profile.write_text('(version 1)\n(allow default)\n'+''.join('(deny file-read* (subpath '+json.dumps(p,ensure_ascii=False)+'))\n' for p in denied))
+        script=work/'acceptance.py';script.write_text(CHECK)
+        env={'HOME':str(Path.home()),'LANG':'en_US.UTF-8','PATH':str(c/'MacOS')+':/usr/bin:/bin',
+             'PYTHONHOME':str(c/'Resources/python'),'PYTHONPATH':str(c/'Resources/app'),
+             'PYTHONNOUSERSITE':'1','PYTHONSAFEPATH':'1','PYTHONDONTWRITEBYTECODE':'1',
+             'DENIED_PATHS':json.dumps(denied)}
+        print('RELOCATED_APP='+str(moved),flush=True)
+        subprocess.run(['/usr/bin/sandbox-exec','-f',str(profile),str(c/'MacOS/python3'),str(script)],cwd=work,env=env,check=True)
 
 if __name__=='__main__':main()

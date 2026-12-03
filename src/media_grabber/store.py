@@ -57,6 +57,26 @@ class Store:
                 PRAGMA user_version=1;
             ''')
 
+    def prune_finished(self, terminal_states, keep_ids=()):
+        """Discard ended records while retaining unfinished tasks and list input."""
+        with self.lock, self.db:
+            rows = [(id_, json.loads(raw)) for id_, raw in self.db.execute('SELECT id,snapshot FROM downloads')]
+            discard = [id_ for id_, value in rows if id_ not in keep_ids and (value.get('status') in terminal_states or value.get('hidden'))]
+            self.clear(discard)
+            removed = set(discard)
+            parents = {value.get('parent_id') for id_, value in rows if id_ not in removed}
+            submitted = {value.get('parent_id') for _, value in rows}
+            # Batch records also identify downloads already cleared by the user.
+            submitted.update(parent for parent, ids in self.db.execute('SELECT parent_id,task_ids FROM batches')
+                             if json.loads(ids))
+            for id_, raw in self.db.execute('SELECT id,snapshot FROM playlists').fetchall():
+                status = json.loads(raw).get('status')
+                # No submitted child is not evidence that this list is finished.
+                if id_ in submitted and id_ not in parents and status not in ('RESOLVING', 'INTERRUPTED'):
+                    self.db.execute('DELETE FROM batches WHERE parent_id=?', (id_,))
+                    self.db.execute('DELETE FROM playlist_items WHERE parent_id=?', (id_,))
+                    self.db.execute('DELETE FROM playlists WHERE id=?', (id_,))
+
     def save(self, task):
         value = task.snapshot()
         value['commit'] = task.commit
@@ -64,6 +84,7 @@ class Store:
         with self.lock, self.db:
             self.db.execute('INSERT INTO downloads VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot,source=excluded.source',
                             (task.id, json.dumps(value, ensure_ascii=False), None if task.sniffed else locator(task.source_url)))
+            self.db.execute('DELETE FROM attempts WHERE task_id=? AND attempt<>?', (task.id, task.attempt))
             self.db.execute('INSERT OR REPLACE INTO attempts VALUES(?,?,?,?)',
                             (task.id, task.attempt, task.status, json.dumps(task.error)))
 

@@ -11,16 +11,12 @@ def make_history(path):
     store.db.commit(); store.close()
 
 
-def test_import_retains_source_and_independent_backup(tmp_path):
+def test_import_retains_source_without_extra_backup(tmp_path):
     old = tmp_path / 'old.sqlite3'; make_history(old); original = old.read_bytes()
     dest = tmp_path / 'new'; import_history(old, dest)
     assert old.read_bytes() == original
-    backup = dest / 'imported-history-backup.sqlite3'; snapshot = backup.read_bytes()
-    assert backup.stat().st_ino != (dest / 'tasks.sqlite3').stat().st_ino
-    with sqlite3.connect(dest / 'tasks.sqlite3') as db:
-        db.execute('DELETE FROM playlists')
-    assert backup.read_bytes() == snapshot
-    with pytest.raises(ValueError, match='备份'):
+    assert not (dest / 'imported-history-backup.sqlite3').exists()
+    with pytest.raises(ValueError, match='已有'):
         import_history(old, dest)
 
 
@@ -73,3 +69,36 @@ def test_settings_api_guard_and_persistence(tmp_path):
         assert c.post('/api/settings', headers=h, json={'download_output':str(tmp_path)}).status_code == 200
         assert c.get('/api/config', headers=h).json()['settings']['download_output'] == str(tmp_path)
         assert c.post('/api/settings', headers=h, json={'unknown':'value'}).status_code == 400
+
+
+def test_history_preference_and_bad_settings(tmp_path):
+    settings = Settings(tmp_path / 'settings.json')
+    settings.save({'history_retention': 'session'})
+    assert settings.read()['history_retention'] == 'session'
+    settings.save({'history_retention': 'all'})
+    with pytest.raises(ValueError): settings.save({'history_retention': 'invalid'})
+    assert settings.read()['history_retention'] == 'all'
+
+
+def test_concurrent_settings_updates_keep_unrelated_preferences(tmp_path, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    settings = Settings(tmp_path / 'settings.json')
+    original_read = settings.read
+    entered, second_started = threading.Event(), threading.Event()
+    def paused_read():
+        result = original_read()
+        if threading.current_thread().name.endswith('_0'):
+            entered.set()
+            assert second_started.wait(2)
+        return result
+    monkeypatch.setattr(settings, 'read', paused_read)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(settings.save, {'download_output': str(tmp_path)})
+        assert entered.wait(2)
+        def save_second():
+            second_started.set()
+            return settings.save({'convert_output': str(tmp_path)})
+        second = pool.submit(save_second)
+        first.result(); second.result()
+    assert original_read() == {'download_output': str(tmp_path), 'convert_output': str(tmp_path)}

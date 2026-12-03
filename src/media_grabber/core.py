@@ -103,7 +103,7 @@ class Task:
 
 
 class Manager:
-    def __init__(self, root: Path, engine=None, *, database=None, concurrency=2):
+    def __init__(self, root: Path, engine=None, *, database=None, concurrency=2, retain_history=True):
         if not 1 <= concurrency <= 3:
             raise ValueError('下载并发必须为 1–3')
         self.root = root.expanduser().resolve()
@@ -115,6 +115,11 @@ class Manager:
         self.engine = engine or Engine()
         self.lock = threading.RLock()
         self.store = Store(database or self.root / '.history' / 'tasks.sqlite3')
+        if not retain_history:
+            ended = TERMINAL - {'INTERRUPTED'}
+            keep = {value['id'] for value, _ in self.store.tasks()
+                    if value['status'] in ended and not self._clean_record_work(value)}
+            self.store.prune_finished(ended, keep)
         self.tasks, self.playlists, self.list_sources = {}, {}, {}
         self.request_contexts = {}
         self.pending = deque()
@@ -134,9 +139,9 @@ class Manager:
                 task.error = {'code': 'ERR_INTERRUPTED', 'message': '上次运行已中断，请重试；从头下载', 'stage': 'restart'}
             self.store.save(task)
         for value, source in self.store.lists():
-            if value.get('status') == 'RESOLVING':
-                value['status'] = 'INTERRUPTED'
             self.playlists[value['id']], self.list_sources[value['id']] = value, source
+            if value.get('status') == 'RESOLVING':
+                self._interrupt_playlist(value['id'])
 
     @property
     def busy(self):
@@ -167,6 +172,11 @@ class Manager:
             return
         for _ in range(len(self.pending)):
             id_, attempt, operation = self.pending.popleft()
+            # READY can be visible before the previous operation closes its pipes.
+            # Never replace that operation's cancellation handle during handoff.
+            if id_ in self.active:
+                self.pending.append((id_, attempt, operation))
+                continue
             metadata = operation in ('analyze', 'playlist')
             count = sum((a['operation'] in ('analyze', 'playlist')) == metadata for a in self.active.values())
             if count >= (1 if metadata else self.concurrency):
@@ -203,6 +213,7 @@ class Manager:
                 raise MediaError('ERR_INVALID_FORMAT', '仅音频模式请选择一个含音频的格式')
             if mode == 'video' and not any('video' in streams_for(f) for f in chosen):
                 raise MediaError('ERR_INVALID_FORMAT', '请选择视频格式，或切换仅音频模式')
+            self._discard_previous_work(task)
             task.download_mode = mode
             task.selection_policy = {}
             task.output_dir = str(self.output_path(output))
@@ -327,10 +338,8 @@ class Manager:
                         if task.error['code'] == 'ERR_TRANSIENT' and task.retry_count < 3 and not self.stopping:
                             task.retry_count += 1
                             self._state(task, 'RETRY_WAIT')
-                            timer = threading.Timer(2 ** (task.retry_count - 1), self._automatic_retry, args=(task.id, attempt, operation))
-                            timer.daemon = True
-                            self.timers.append(timer)
-                            timer.start()
+                            # Start the retry delay after this worker has actually exited.
+                            handle['retry_delay'] = 2 ** (task.retry_count - 1)
         finally:
             proc = handle['process']
             if proc:
@@ -349,14 +358,33 @@ class Manager:
                         task.work_path = None
                     except OSError:
                         task.notices.append('任务已停止；临时文件清理失败，已保留路径供检查')
-                    self._state(task, 'CANCELLED')
-                self.active.pop(id_, None)
+                    if task.status not in TERMINAL:
+                        if handle.get('shutdown'):
+                            task.error = {'code': 'ERR_INTERRUPTED', 'message': '应用退出前任务未完成，请重试；从头处理', 'stage': task.status}
+                            self._state(task, 'INTERRUPTED')
+                        else:
+                            self._state(task, 'CANCELLED')
+                    else:
+                        self.store.save(task)
+                if self.active.get(id_) is handle:
+                    self.active.pop(id_, None)
+                if (task and task.status == 'RETRY_WAIT' and 'retry_delay' in handle
+                        and not handle['cancel'] and not self.stopping):
+                    timer = threading.Timer(handle['retry_delay'], self._automatic_retry, args=(task.id, attempt, operation))
+                    timer.daemon = True
+                    self.timers.append(timer)
+                    timer.start()
                 self._schedule()
 
     def _automatic_retry(self, id_, attempt, operation):
         with self.lock:
             task = self.tasks.get(id_)
             if task is None or self.stopping or task.attempt != attempt or task.status != 'RETRY_WAIT':
+                return
+            try:
+                self._discard_previous_work(task)
+            except MediaError as exc:
+                self._fail(task, exc)
                 return
             task.error = None
             self._state(task, 'QUEUED' if operation in ('download', 'convert') else 'RESOLVING')
@@ -462,11 +490,35 @@ class Manager:
                 task.source_url, task.host = source, urlsplit(source).hostname
             if not task.source_url and task.kind == 'download':
                 raise MediaError('ERR_SOURCE_REQUIRED', '来源含敏感参数或无法恢复，请重新输入 URL')
+            self._discard_previous_work(task)
             task.cancel_requested, task.error, task.retry_count, task.progress = False, None, 0, {}
             operation = 'convert' if task.kind == 'convert' else ('download' if task.selection or task.selection_policy else 'analyze')
             self._state(task, 'QUEUED' if operation in ('download', 'convert') else 'RESOLVING')
             self._queue(task, operation)
             return task.snapshot()
+
+    def _discard_previous_work(self, task):
+        # Retry is from scratch. Clean the exact recorded attempt before incrementing
+        # its number, otherwise its directory can no longer be safely attributed.
+        if task.work_path and not self._clean_record_work(vars(task)):
+            raise MediaError('ERR_WORK_CLEANUP', '上次临时目录无法安全清理，已保留原记录；请检查目录与权限后重试')
+        task.work_path = None
+        task.commit = None
+
+    def _clean_record_work(self, value):
+        """Remove only this record's exact disposable work directory, never media."""
+        if not value.get('work_path'):
+            return True
+        output = Path(value.get('output_dir') or self.root).expanduser().resolve()
+        path = Path(value['work_path'])
+        expected = output / '.work' / f"{value['id']}-{value['attempt']}"
+        if path != expected or path.is_symlink() or path.parent.is_symlink():
+            return False
+        try:
+            if path.exists(): shutil.rmtree(path)
+            return True
+        except OSError:
+            return False
 
     def clear_history(self, kind='download'):
         if kind not in ('download', 'convert'):
@@ -474,7 +526,7 @@ class Manager:
         with self.lock:
             pending = {p[0] for p in self.pending}
             ids = [t.id for t in self.tasks.values() if t.kind == kind and t.status in TERMINAL
-                   and t.id not in self.active and t.id not in pending]
+                   and t.id not in self.active and t.id not in pending and self._clean_record_work(vars(t))]
             self.store.clear(ids)
             for id_ in ids:
                 self.tasks.pop(id_)
@@ -506,9 +558,16 @@ class Manager:
         value.update(result, entries=sorted(by_index.values(), key=lambda i: i['index']), status='READY')
         self.store.save_list(value, self.list_sources[id_])
 
+    def _interrupt_playlist(self, id_):
+        value = self.playlists[id_]
+        value.update(status='INTERRUPTED', error={'code': 'ERR_INTERRUPTED',
+                     'message': '列表解析已中断，请重新解析；已加载条目保留'})
+        self.store.save_list(value, self.list_sources[id_])
+
     def get_playlist(self, id_):
         with self.lock:
             value = deepcopy(self.playlists[id_])
+            value['source_url'] = locator(self.list_sources[id_]) or ''
             for item in value['entries']:
                 item.pop('source_url', None)
                 matches = [t for t in self.tasks.values() if t.item_id == item['id'] and t.selection]
@@ -599,9 +658,18 @@ class Manager:
         with self.lock:
             return self.tasks[task_id].snapshot()
 
-    def all(self, offset=0, limit=200):
+    def all(self, offset=0, limit=200, kind=None, state='all'):
         with self.lock:
-            return [t.snapshot() for t in reversed(list(self.tasks.values()))][offset:offset + limit]
+            tasks = [t for t in reversed(list(self.tasks.values())) if kind is None or t.kind == kind]
+            if state == 'active':
+                tasks = [t for t in tasks if t.status not in TERMINAL]
+            elif state == 'done':
+                tasks = [t for t in tasks if t.status == 'COMPLETED']
+            elif state == 'failed':
+                tasks = [t for t in tasks if t.status in TERMINAL - {'COMPLETED'}]
+            if kind is not None:
+                tasks.sort(key=lambda t: t.status in TERMINAL)
+            return [t.snapshot() for t in tasks[offset:offset + limit]]
 
     def close(self):
         with self.lock:
@@ -610,6 +678,8 @@ class Manager:
                 timer.cancel()
             handles = list(self.active.values())
             for handle in handles:
+                if not handle.get('cancel'):
+                    handle['shutdown'] = True
                 handle['cancel'] = True
             self.pending.clear()
         for handle in handles:
@@ -619,4 +689,7 @@ class Manager:
             for task in self.tasks.values():
                 if task.status not in TERMINAL:
                     self._state(task, 'INTERRUPTED')
+            for id_, value in self.playlists.items():
+                if value.get('status') == 'RESOLVING':
+                    self._interrupt_playlist(id_)
             self.store.close()

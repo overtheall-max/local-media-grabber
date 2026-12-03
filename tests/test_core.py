@@ -228,3 +228,22 @@ def test_explicit_public_resolution_does_not_weaken_policy(monkeypatch):
     policy = NetworkPolicy(dns_overrides=parse_resolves(['example.org=93.184.216.34']))
     policy.connect(('example.org', 443), scheme='https')
     assert connected == [('93.184.216.34', 443)]
+
+
+def test_media_tools_reject_disguised_local_playlists(tmp_path):
+    import wave
+    from media_grabber.media import remux, extract_audio
+    private = tmp_path / 'personal.wav'
+    with wave.open(str(private), 'wb') as wav:
+        wav.setnchannels(1); wav.setsampwidth(2); wav.setframerate(16000)
+        wav.writeframes(b'\x01\x00' * 16000)
+    # Looks like a media download but instructs FFmpeg to read a different local file.
+    malicious = tmp_path / 'download.mp4'
+    malicious.write_text('ffconcat version 1.0\nfile personal.wav\nduration 1.0\n')
+    for operation in (lambda: probe(malicious, {'audio'}),
+                      lambda: remux(malicious, tmp_path / 'remuxed.mkv'),
+                      lambda: extract_audio(malicious, tmp_path / 'stolen.m4a')):
+        with pytest.raises(MediaError): operation()
+    assert not (tmp_path / 'remuxed.mkv').exists()
+    assert not (tmp_path / 'stolen.m4a').exists()
+    assert probe(private, {'audio'})['duration'] == 1

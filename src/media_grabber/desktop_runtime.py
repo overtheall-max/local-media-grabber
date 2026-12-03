@@ -6,9 +6,9 @@ import json
 import os
 from pathlib import Path
 import sqlite3
-import shutil
 import sys
 import tempfile
+import threading
 
 
 def data_directory():
@@ -18,21 +18,38 @@ def data_directory():
 class Settings:
     def __init__(self, path):
         self.path = Path(path)
+        self.lock = threading.RLock()
 
     def read(self):
         try:
             value = json.loads(self.path.read_text())
-            return {k: v for k, v in value.items() if k in ('download_output', 'convert_output') and isinstance(v, str)}
+            return {k: v for k, v in value.items() if k in ('download_output', 'convert_output', 'history_retention', 'audio_library', 'audio_python', 'audio_output', 'audio_models', 'audio_model', 'audio_voice_store', 'asr_models', 'asr_python', 'model_registry') and isinstance(v, str)}
         except (OSError, ValueError, AttributeError):
             return {}
 
     def save(self, value):
+        # Audio/model and destination controls may save concurrently.
+        with self.lock:
+            return self._save(value)
+
+    def _save(self, value):
         clean = self.read()
         for key, path in value.items():
-            if key not in ('download_output', 'convert_output') or not isinstance(path, str):
+            if key == 'history_retention':
+                if path not in ('session', 'all'):
+                    raise ValueError('无效记录保留方式')
+                clean[key] = path
+                continue
+            if key not in ('download_output', 'convert_output', 'audio_library', 'audio_python', 'audio_output', 'audio_models', 'audio_model', 'audio_voice_store', 'asr_models', 'asr_python', 'model_registry') or not isinstance(path, str):
                 raise ValueError('无效设置')
-            resolved = Path(path).expanduser().resolve()
-            if not resolved.is_dir():
+            # Preserve the venv interpreter path: resolving its symlink loses the venv.
+            resolved = Path(os.path.abspath(os.path.expanduser(path)))
+            if key in ('audio_python', 'asr_python'):
+                if not resolved.is_file() or not os.access(resolved, os.X_OK):
+                    raise ValueError('Python 不可执行')
+            elif key == 'audio_voice_store':
+                resolved.mkdir(parents=True, exist_ok=True)
+            elif not resolved.is_dir():
                 raise ValueError('保存目录不存在')
             clean[key] = str(resolved)
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -75,17 +92,7 @@ def import_history(source, directory):
                 src.backup(dst)
                 if dst.execute('PRAGMA integrity_check').fetchall() != [('ok',)] or dst.execute('PRAGMA foreign_key_check').fetchall():
                     raise ValueError('旧历史校验失败，未导入')
-            # Immutable source backup also makes migration recovery independent of the project.
-            backup = directory / 'imported-history-backup.sqlite3'
-            if backup.exists():
-                raise ValueError('已存在导入备份，未重复覆盖')
-            with backup.open("xb") as copy, temp.open("rb") as original:
-                os.chmod(backup, 0o600)
-                shutil.copyfileobj(original, copy)
-            try:
-                os.replace(temp, target)
-            except Exception:
-                backup.unlink(); raise
+            os.replace(temp, target)
         return '历史导入成功；旧文件和已下载媒体均保持原位置。'
     finally:
         if temp is not None: temp.unlink(missing_ok=True)

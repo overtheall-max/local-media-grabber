@@ -105,3 +105,54 @@ def test_earlier_cleared_snapshot_stays_cleared(tmp_path):
     m=Manager(tmp_path)
     try:assert 'previous-clear' not in m.tasks
     finally:m.close()
+
+
+def test_session_cleanup_preserves_interrupted_work_and_files(tmp_path):
+    import json
+    m = Manager(tmp_path)
+    media = tmp_path / 'keep.mp4'; media.write_bytes(b'user media')
+    for name, status, parent in [('finished', 'COMPLETED', 'old'), ('failed', 'FAILED', 'old'), ('ongoing', 'QUEUED', 'needed')]:
+        t = Task(name, 'https://example.org/a.mp4', 'example.org', status=status, parent_id=parent)
+        m.tasks[name] = t; m.store.save(t)
+    for name in ['old', 'needed']:
+        m.store.save_list({'id': name, 'status': 'READY', 'entries': []}, 'https://example.org/list')
+        m.store.save_batch(name, name, ['ongoing'] if name == 'needed' else ['finished'])
+    m.close()
+    m = Manager(tmp_path, retain_history=False)
+    try:
+        assert set(m.tasks) == {'ongoing'}
+        assert m.tasks['ongoing'].status == 'INTERRUPTED'
+        assert set(m.playlists) == {'needed'}
+        assert m.store.batch('old') is None
+        assert m.store.batch('needed')[1] == ['ongoing']
+        assert media.read_bytes() == b'user media'
+    finally: m.close()
+
+
+def test_history_filter_before_pagination_and_active_first(tmp_path):
+    m = Manager(tmp_path)
+    try:
+        m.tasks['older-active'] = Task('older-active', '', '', status='QUEUED')
+        for i in range(120):
+            m.tasks[str(i)] = Task(str(i), '', '', status='COMPLETED', kind='convert')
+        assert [t['id'] for t in m.all(0, 100, 'download', 'active')] == ['older-active']
+        assert len(m.all(0, 100, 'convert', 'done')) == 100
+        assert len(m.all(100, 100, 'convert', 'done')) == 20
+        m.tasks['recent-done'] = Task('recent-done', '', '', status='COMPLETED')
+        assert m.all(0, 1, 'download')[0]['id'] == 'older-active'
+    finally: m.close()
+
+
+def test_clear_only_owns_exact_work_directory(tmp_path):
+    m = Manager(tmp_path)
+    owned = m.work_root / 'owned-0'; owned.mkdir(); (owned / 'part').write_bytes(b'partial')
+    other = tmp_path / 'original'; other.mkdir(); (other / 'keep').write_bytes(b'original')
+    for name, path in [('owned', owned), ('foreign', other)]:
+        t = Task(name, '', '', status='FAILED', work_path=str(path))
+        m.tasks[name] = t; m.store.save(t)
+    try:
+        assert m.clear_history()['cleared'] == 1
+        assert not owned.exists()
+        assert (other / 'keep').read_bytes() == b'original'
+        assert 'foreign' in m.tasks
+    finally: m.close()

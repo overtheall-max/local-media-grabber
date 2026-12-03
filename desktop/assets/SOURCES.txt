@@ -1,0 +1,7 @@
+AppIcon.png：用户2026-10-24截图右上同一张现成灰色金属钢铁勇士面甲徽记，无八角星。经macOS Vision自动去除背景，保持原图颜色、纹理与比例，未生成、未手绘轮廓、未改色。IronWarriors-source.png保留素材原图，AppIcon.png为透明背景图标源。
+素材页面：https://www.bilibili.com/opus/648588148415135797
+原图：https://i0.hdslb.com/bfs/article/f5caf35c94ad32c97130c7d35079cb63a0bd1ec4.png
+页面：MESEKT《〖战锤40k〗身披坚铁——钢铁勇士涂装与外观》，图注“大叛乱前的钢铁勇士徽记”。页面注明翻译自Fandom，相关权利归Games Workshop等各自权利人；用于本地个人App。
+scripts/extract_icon.swift用于系统自动背景分离。AppIcon.icns与static/iron-warriors.png由scripts/build_icon.py等比例缩放并加透明留边打包。
+
+NightLords.png：源自用户提供的 /Users/burningwithmydream/Documents/其他/奇怪的图片和内容/主题.png。2026-10-24用户明确授权寻找同轮廓红翼版本，找不到则只改色。检索未确认同轮廓资源；图像编辑给出红翼方案后，以原图像素和透明度为准仅转移翅膀填色，未采用重绘轮廓。最终仍为388×308，alpha逐像素不变；灰白骷髅与海军蓝线条保留。用户原件不改。NightLordsIcon.icns、预览与static/night-lords.png通过build_icon.py打包。

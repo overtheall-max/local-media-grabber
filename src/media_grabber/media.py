@@ -7,6 +7,9 @@ import re
 import subprocess
 import unicodedata
 
+# Files reaching FFmpeg must be media, not playlists that open other local files.
+DEMUXERS = 'mov,matroska,webm,avi,flv,mpeg,mpegts,ogg,asf,mp3,wav,flac,aac,ac3,aiff'
+
 
 class MediaError(Exception):
     def __init__(self, code, message):
@@ -36,7 +39,7 @@ def run_tool(args, code, timeout=120):
 def probe(path: Path, expected: set[str], expected_duration=None):
     if not path.is_file() or path.is_symlink() or path.stat().st_size == 0:
         raise MediaError('ERR_VERIFY_FAILED', '产物不存在、为空或不是普通文件')
-    raw = run_tool(['ffprobe', '-v', 'error', '-protocol_whitelist', 'file,crypto,data',
+    raw = run_tool(['ffprobe', '-v', 'error', '-protocol_whitelist', 'file', '-format_whitelist', DEMUXERS,
                     '-show_streams', '-show_format', '-of', 'json', str(path)], 'ERR_VERIFY_FAILED')
     try:
         info = json.loads(raw)
@@ -57,13 +60,13 @@ def probe(path: Path, expected: set[str], expected_duration=None):
 
 
 def merge(video: Path, audio: Path, target: Path):
-    run_tool(['ffmpeg', '-nostdin', '-v', 'error', '-n', '-protocol_whitelist', 'file,crypto,data',
-              '-i', str(video), '-protocol_whitelist', 'file,crypto,data', '-i', str(audio),
+    run_tool(['ffmpeg', '-nostdin', '-v', 'error', '-n', '-protocol_whitelist', 'file', '-format_whitelist', DEMUXERS,
+              '-i', str(video), '-protocol_whitelist', 'file', '-format_whitelist', DEMUXERS, '-i', str(audio),
               '-map', '0:v:0', '-map', '1:a:0', '-c', 'copy', str(target)], 'ERR_FFMPEG_FAILED')
 
 
 def remux(source: Path, target: Path):
-    run_tool(['ffmpeg', '-nostdin', '-v', 'error', '-n', '-protocol_whitelist', 'file,crypto,data',
+    run_tool(['ffmpeg', '-nostdin', '-v', 'error', '-n', '-protocol_whitelist', 'file', '-format_whitelist', DEMUXERS,
               '-i', str(source), '-map', '0:v?', '-map', '0:a?', '-c', 'copy', str(target)], 'ERR_FFMPEG_FAILED')
 
 
@@ -86,6 +89,7 @@ def publish(source: Path, root: Path, title: str):
 
 def extract_audio(source: Path, target: Path):
     run_tool(['ffmpeg', '-nostdin', '-v', 'error', '-n', '-protocol_whitelist', 'file',
+              '-format_whitelist', DEMUXERS,
               '-i', str(source), '-map', '0:a:0', '-vn', '-sn', '-dn',
               '-map_metadata', '-1', '-c:a', 'aac', '-b:a', '192k', str(target)],
              'ERR_FFMPEG_FAILED', timeout=3600)

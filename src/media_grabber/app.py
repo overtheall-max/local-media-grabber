@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 import logging
 from pathlib import Path
 import secrets
@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 import uvicorn
 
 from .core import Manager
+from . import __version__
 from .engine import YTDLP_VERSION, Engine
 from .media import MediaError
 from .security import PolicyError, NetworkPolicy, parse_resolves
@@ -92,9 +93,74 @@ class BrowserAnalysis(BaseModel):
     user_agent: str = Field(default='', max_length=1024)
 
 
+class AudioGenerate(BaseModel):
+    text: str = Field(min_length=1, max_length=50000)
+    voice: str = Field(default='', max_length=200)
+    model: str | None = Field(default=None, max_length=4096)
+    speaker: str = Field(default='', max_length=100)
+    instruct: str = Field(default='', max_length=2000)
+    preview: bool = False
+    reference_text: str = Field(default='', max_length=5000)
+
+class AudioReference(BaseModel):
+    path: str = Field(min_length=1, max_length=4096)
+    start: float = Field(default=0, ge=0)
+    end: float | None = Field(default=None, gt=0)
+
+class VoiceSave(BaseModel):
+    preview_id: str
+    name: str = Field(min_length=1, max_length=100)
+    clone_model: str | None = None
+    reference_text: str = Field(default='', max_length=5000)
+
+class DictationStart(BaseModel):
+    session_id: str = Field(min_length=1,max_length=40)
+    model: str = Field(min_length=1,max_length=4096)
+    language: str = 'zh'
+    vocabulary: str = Field(default='',max_length=255)
+    output: Literal['original','simplified','traditional','translate_en'] = 'simplified'
+
+class VocabularyFile(BaseModel):
+    path: str = Field(min_length=1,max_length=4096)
+
+class VocabularyImport(BaseModel):
+    name: str = Field(min_length=1,max_length=255)
+    text: str = Field(min_length=1,max_length=65536)
+
+class DictationCommand(BaseModel):
+    session_id: str = Field(min_length=1,max_length=40)
+
+class DictationChunk(DictationCommand):
+    pcm: str = Field(min_length=1,max_length=430000)
+    source: Literal['microphone','system'] = 'microphone'
+    ending: Literal['limit','silence','stop'] = 'stop'
+    pause_before: float = Field(default=0,ge=0,le=3600)
+
+class TranscriptSave(BaseModel):
+    text: str = Field(min_length=1,max_length=500000)
+    title: str = Field(default='听写',min_length=1,max_length=100)
+    output: str = Field(min_length=1,max_length=4096)
+
+class AudioEdit(BaseModel):
+    text: str = Field(min_length=1, max_length=250)
+
+class AudioRedo(BaseModel):
+    id: str | None = Field(default=None, max_length=40)
+
+class AudioExport(BaseModel):
+    title: str = Field(default='配音', min_length=1, max_length=200)
+    format: Literal['wav', 'mp3', 'm4a'] = 'wav'
+    output: str | None = Field(default=None, max_length=4096)
+
+
 def create_app(manager: Manager, origin: str, token: str):
     from .sniffer import Sniffer
     from .native_sniffer import NativeSniffer
+    from .audio import AudioWorkspace
+    audio = AudioWorkspace(getattr(manager, 'desktop_settings', None), manager.root)
+    from .dictation import Dictation
+    dictation = Dictation(audio)
+    inference_lock = threading.RLock()
     native_sniffer = NativeSniffer(manager.engine.policy)
     sniff_mode = "native"
     sniffer = None
@@ -108,10 +174,15 @@ def create_app(manager: Manager, origin: str, token: str):
 
     @asynccontextmanager
     async def lifespan(app):
-        yield
-        if sniffer: sniffer.close()
-        native_sniffer.close()
-        manager.close()
+        try:
+            yield
+        finally:
+            # Every owner must release its processes/state even if another close fails.
+            with ExitStack() as cleanup:
+                for resource in (manager, native_sniffer, audio, dictation):
+                    cleanup.callback(resource.close)
+                if sniffer:
+                    cleanup.callback(sniffer.close)
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
@@ -135,7 +206,7 @@ def create_app(manager: Manager, origin: str, token: str):
         response.headers.update({
             'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
             'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
-            'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+            'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
         })
         return response
 
@@ -166,15 +237,133 @@ def create_app(manager: Manager, origin: str, token: str):
 
     @app.get('/app.js')
     def javascript():
+        # One ordered entry point also works consistently in the native WKWebView.
         return FileResponse(STATIC / 'app.js', media_type='text/javascript')
+
+    @app.get('/iron-warriors.png')
+    def insignia():return FileResponse(STATIC/'iron-warriors.png',media_type='image/png')
 
     @app.get('/style.css')
     def stylesheet():
         return FileResponse(STATIC / 'style.css', media_type='text/css')
 
+    @app.get('/audio.js')
+    def audio_javascript():
+        return FileResponse(STATIC / 'audio.js', media_type='text/javascript')
+
+    @app.get('/night-lords.png')
+    def night_insignia(): return FileResponse(STATIC/'night-lords.png',media_type='image/png')
+
+    @app.get('/models.js')
+    def models_js(): return FileResponse(STATIC/'models.js',media_type='text/javascript')
+
+    @app.get('/appearance.js')
+    def appearance_js(): return FileResponse(STATIC/'appearance.js',media_type='text/javascript')
+
+    @app.get('/dictation.js')
+    def dictation_js(): return FileResponse(STATIC/'dictation.js',media_type='text/javascript')
+
+    from .vocabulary import Vocabulary
+    vocabulary=Vocabulary(getattr(manager,'desktop_settings',None))
+
+    @app.get('/api/dictation/vocabulary')
+    def vocabulary_list():return vocabulary.listing()
+
+    @app.post('/api/dictation/vocabulary')
+    def vocabulary_import(body: VocabularyImport):return vocabulary.import_text(body.name,body.text)
+
+    @app.post('/api/dictation/vocabulary/file')
+    def vocabulary_file(body: VocabularyFile):return vocabulary.import_file(body.path)
+
+    @app.post('/api/dictation/start')
+    def dictation_start(body: DictationStart):
+        with inference_lock:
+            if audio.snapshot()['busy']: raise MediaError('ERR_BUSY','请先完成或取消配音，再开始听写。')
+            return dictation.start(body.model,body.language,vocabulary.read(body.vocabulary),body.output,body.session_id)
+
+    @app.post('/api/dictation/chunk')
+    def dictation_chunk(body: DictationChunk): return dictation.submit(body.pcm,body.source,body.ending,body.pause_before,body.session_id)
+
+    @app.get('/api/dictation/state')
+    def dictation_state(): return dictation.snapshot()
+
+    @app.post('/api/dictation/stop')
+    def dictation_stop(body: DictationCommand): return dictation.stop(session_id=body.session_id)
+
+    @app.post('/api/dictation/cancel')
+    def dictation_cancel(body: DictationCommand): return dictation.stop(True,body.session_id)
+
+    @app.post('/api/dictation/save')
+    def dictation_save(body: TranscriptSave):
+        import tempfile
+        from .media import publish
+        root=Path(body.output).expanduser().resolve()
+        if not root.is_dir():raise MediaError('ERR_PATH','保存目录不存在。')
+        with tempfile.TemporaryDirectory(prefix='.dictation-',dir=root) as temp:
+            p=Path(temp)/'transcript.txt';p.write_text(body.text)
+            dest=publish(p,root,body.title)
+        return {'path':str(dest)}
+
+    @app.get('/api/audio/voices')
+    def audio_voices():
+        return audio.voices()
+
+    @app.post('/api/audio/reference')
+    def audio_reference(body: AudioReference):
+        return audio.import_reference(body.path, body.start, body.end)
+
+    @app.get('/api/audio/reference/media')
+    def audio_reference_media():
+        if not audio.reference: return JSONResponse({'detail':'没有参考片段'}, status_code=404)
+        return FileResponse(audio.reference['path'], media_type='audio/wav')
+
+    @app.post('/api/audio/voices/save')
+    def audio_voice_save(body: VoiceSave):
+        return audio.save_voice(body.preview_id, body.name, body.clone_model, body.reference_text)
+
+    @app.get('/api/audio/models')
+    def audio_models():
+        return audio.models()
+
+    @app.get('/api/audio/state')
+    def audio_state():
+        return audio.snapshot()
+
+    @app.post('/api/audio/generate')
+    def audio_generate(body: AudioGenerate):
+        with inference_lock:
+            if dictation.snapshot()['busy']: raise MediaError('ERR_BUSY','请先停止听写，再开始配音。')
+            return audio.start(body.text, body.voice, body.preview, body.model, body.speaker, body.instruct, body.reference_text)
+
+    @app.post('/api/audio/edit/{id_}')
+    def audio_edit(id_: str, body: AudioEdit):
+        return audio.edit(id_, body.text)
+
+    @app.post('/api/audio/redo')
+    def audio_redo(body: AudioRedo):
+        with inference_lock:
+            if dictation.snapshot()['busy']: raise MediaError('ERR_BUSY','请先停止听写，再重做配音。')
+            return audio.redo(body.id)
+
+    @app.post('/api/audio/export')
+    def audio_export(body: AudioExport):
+        return audio.export(body.title, body.format, body.output)
+
+    @app.post('/api/audio/cancel')
+    def audio_cancel():
+        return audio.cancel()
+
+    @app.post('/api/audio/reset')
+    def audio_reset():
+        return audio.reset()
+
+    @app.get('/api/audio/media/{id_}')
+    def audio_media(id_: str):
+        return FileResponse(audio.media(id_), media_type='audio/wav')
+
     @app.get('/api/config')
     def config():
-        return {'output': str(manager.root), 'yt_dlp': YTDLP_VERSION, 'session_only': False, 'dns_mode': manager.engine.policy.dns_mode, 'concurrency': manager.concurrency, 'settings': manager.desktop_settings.read() if getattr(manager, 'desktop_settings', None) else {}}
+        return {'output': str(manager.root), 'yt_dlp': YTDLP_VERSION, 'session_only': False, 'dns_mode': manager.engine.policy.dns_mode, 'concurrency': manager.concurrency, 'settings_enabled': bool(getattr(manager, 'desktop_settings', None)), 'settings': manager.desktop_settings.read() if getattr(manager, 'desktop_settings', None) else {}}
 
     @app.post('/api/settings')
     def save_settings(body: dict[str, str]):
@@ -184,7 +373,7 @@ def create_app(manager: Manager, origin: str, token: str):
         try:
             return settings.save(body)
         except (ValueError, OSError) as exc:
-            raise MediaError('ERR_SETTINGS', '保存位置不可用，设置未保存') from exc
+            raise MediaError('ERR_SETTINGS', '资源或保存位置不可用，设置未保存') from exc
 
     @app.get('/api/tasks')
     def tasks():
@@ -281,8 +470,9 @@ def create_app(manager: Manager, origin: str, token: str):
         return manager.clear_history(body.kind)
 
     @app.get('/api/history')
-    def history(offset: int = Query(default=0, ge=0), limit: int = Query(default=50, ge=1, le=200)):
-        return manager.all(offset, limit)
+    def history(offset: int = Query(default=0, ge=0), limit: int = Query(default=50, ge=1, le=200),
+                kind: Literal['download', 'convert'] | None = None, state: Literal['all', 'active', 'done', 'failed'] = 'all'):
+        return manager.all(offset, limit, kind, state)
 
     @app.post('/api/local/inspect')
     def local_inspect(body: LocalFiles):
@@ -325,10 +515,12 @@ def main():
         if not shutil.which(tool):
             parser.error(f'缺少 {tool}；请安装后重试')
     logging.basicConfig(level=logging.INFO, format='%(message)s')
-    manager = Manager(args.output, Engine(policy), database=args.database, concurrency=args.concurrency)
-    if args.settings:
-        from .desktop_runtime import Settings
-        manager.desktop_settings = Settings(args.settings)
+    from .desktop_runtime import Settings
+    settings = Settings(args.settings) if args.settings else None
+    retain_history = settings.read().get('history_retention', 'session') == 'all' if settings else True
+    manager = Manager(args.output, Engine(policy), database=args.database, concurrency=args.concurrency, retain_history=retain_history)
+    if settings:
+        manager.desktop_settings = settings
     launch(manager, args.port, desktop=args.desktop)
 
 
@@ -342,7 +534,7 @@ def launch(manager, port, desktop=False):
         raise SystemExit('端口不可用，请用 --port 更换端口')
     port = sock.getsockname()[1]
     origin = f'http://127.0.0.1:{port}'
-    print(f'Local Media Grabber V0.3 | yt-dlp {YTDLP_VERSION}\n输出：{manager.root}\n正在打开本地页面；历史保存在本机；中断任务可从头重试。')
+    print(f'夜之主的工具箱 V{__version__} | yt-dlp {YTDLP_VERSION}\n输出：{manager.root}\n正在打开本地页面；历史保存在本机；中断任务可从头重试。')
     # Fragment never reaches HTTP access logs. The page removes it immediately.
     if desktop:
         print('APP_READY=' + json.dumps({'url': origin + '/#' + token}), flush=True)
