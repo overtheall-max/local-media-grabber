@@ -13,7 +13,7 @@ from media_grabber.core import Manager, Task, TERMINAL
 from media_grabber.engine import Engine
 from media_grabber.security import NetworkPolicy, PolicyError
 from media_grabber.store import locator
-from media_grabber.conversion import inspect, TARGETS
+from media_grabber.conversion import inspect, output_extension, TARGETS
 
 
 def await_task(m, id_, states=TERMINAL, seconds=60):
@@ -124,8 +124,9 @@ def test_offline_real_conversion_profiles(tmp_path,media_server,target,monkeypat
     try:
         t=m.conversions([{'path':str(root/'sample.mp4'),'target':target}],str(destination))[0]
         t=await_task(m,t['id']);assert t['status']=='COMPLETED',t
-        path=Path(t['result']['path']);assert path.parent==destination and path.suffix=='.'+target
+        path=Path(t['result']['path']);assert path.parent==destination and path.suffix=='.'+output_extension(target)
         info=inspect(path);assert info['duration']>0
+        if target=='alac':assert [s['codec'] for s in info['streams']]==['alac']
         assert hashlib.sha256((root/'sample.mp4').read_bytes()).hexdigest()==original
     finally:m.close()
 

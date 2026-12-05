@@ -42,7 +42,24 @@ async function main() {
   assert.deepEqual(chosen, ['new-task']);
   assert.equal(context.pendingSelection, null);
   await savedPlaylistRecovery();
-  console.log('Main frontend: late task response isolation and explicit saved-playlist recovery pass.');
+  conversionFormats();
+  console.log('Main frontend: late task response isolation, saved-playlist recovery, and ALAC conversion metadata pass.');
+}
+
+function conversionFormats() {
+  const html = fs.readFileSync(path.join(__dirname, '../src/media_grabber/static/index.html'), 'utf8');
+  assert.match(html, /<option value="alac">ALAC · Apple 无损音频 \(\.m4a\)<\/option>/);
+  const context = { duration: () => '0:02' };
+  vm.createContext(context);
+  const decl = source.slice(source.indexOf('const formats='), source.indexOf('\n', source.indexOf('const formats=')));
+  const metaFn = source.slice(source.indexOf('function taskMeta(t){'), source.indexOf('function renderTasks(){'));
+  vm.runInContext(decl + '\n' + metaFn + '\nthis.formats = formats;', context);
+  assert.ok(context.formats.includes('alac'), 'per-file conversion selector must include alac');
+  const meta = vm.runInContext(`taskMeta({
+    kind: 'convert', target_format: 'alac', formats: [], selection: [],
+    duration: 2, result: { filename: 'sample.m4a', path: '/tmp/sample.m4a', probe: { bytes: 1048576, duration: 2 } }
+  })`, context);
+  assert.match(meta, / · ALAC · /, 'completed ALAC conversion must keep ALAC label even though file suffix is .m4a');
 }
 
 async function savedPlaylistRecovery() {

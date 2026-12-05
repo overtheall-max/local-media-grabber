@@ -36,7 +36,7 @@ try:
     jobs=m.conversions([{'path':str(sample),'target':fmt} for fmt in TARGETS], None)
     result=[wait(t['id'],TERMINAL) for t in jobs]
     assert all(t['status']=='COMPLETED' for t in result),result
-    print('BUNDLED_CONVERSION_9=PASS',flush=True)
+    print(f'BUNDLED_CONVERSION_{len(TARGETS)}=PASS',flush=True)
     url='https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/1080/Big_Buck_Bunny_1080_10s_1MB.mp4'
     t=wait(m.submit(url)['id'],TERMINAL|{'READY'})
     assert t['status']=='READY',t
@@ -46,7 +46,7 @@ try:
     print('BUNDLED_PUBLIC_DOWNLOAD=PASS',flush=True)
 finally:m.close()
 restored=Manager(base/'output',Engine(),database=base/'history.sqlite3')
-assert sum(t['status']=='COMPLETED' for t in restored.all())==10
+assert sum(t['status']=='COMPLETED' for t in restored.all())==len(TARGETS)+1
 restored.close()
 print('BUNDLED_HISTORY_RESTART=PASS',flush=True)
 '''

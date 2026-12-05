@@ -5,8 +5,13 @@ import subprocess
 
 from .media import MediaError, run_tool, probe, DEMUXERS
 
-TARGETS = ('mp4', 'mkv', 'mov', 'avi', 'webm', 'mp3', 'm4a', 'wav', 'flac')
-AUDIO = {'mp3', 'm4a', 'wav', 'flac'}
+TARGETS = ('mp4', 'mkv', 'mov', 'avi', 'webm', 'mp3', 'm4a', 'wav', 'flac', 'alac')
+AUDIO = {'mp3', 'm4a', 'wav', 'flac', 'alac'}
+EXTENSIONS = {'alac': 'm4a'}
+
+
+def output_extension(target):
+    return EXTENSIONS.get(target, target)
 
 
 def inspect(path):
@@ -38,13 +43,16 @@ def convert(source, target, work, progress):
     if ('audio' if target in AUDIO else 'video') not in kinds:
         raise MediaError('ERR_CONVERSION_STREAM', '输入缺少目标格式所需的音频或视频流')
     work.mkdir(mode=0o700)
-    dest = work / ('converted.' + target)
+    dest = work / ('converted.' + output_extension(target))
     args = ['ffmpeg', '-nostdin', '-v', 'error', '-n', '-protocol_whitelist', 'file',
             '-format_whitelist', DEMUXERS, '-i', info['path'], '-map_metadata', '-1', '-map_chapters', '-1']
     if target in AUDIO:
-        args += ['-map', '0:a:0', '-vn', '-c:a', {'mp3': 'libmp3lame', 'm4a': 'aac', 'wav': 'pcm_s16le', 'flac': 'flac'}[target]]
+        args += ['-map', '0:a:0', '-vn', '-c:a',
+                 {'mp3': 'libmp3lame', 'm4a': 'aac', 'wav': 'pcm_s16le', 'flac': 'flac', 'alac': 'alac'}[target]]
         if target in ('mp3', 'm4a'):
             args += ['-b:a', '192k']
+        elif target == 'alac':
+            args += ['-movflags', '+faststart']
     else:
         args += ['-map', '0:v:0', '-map', '0:a:0?', '-sn', '-dn']
         if target == 'mkv':
