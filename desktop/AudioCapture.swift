@@ -29,7 +29,7 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             if mode != "system" {
                 let allowed = await AVCaptureDevice.requestAccess(for: .audio)
                 guard attempt == generation else { throw CancellationError() }
-                guard allowed else { throw failure("请在 macOS 隐私与安全性中允许视频下载使用麦克风。") }
+                guard allowed else { throw failure("请在 macOS 隐私与安全性中允许夜之主的工具箱使用麦克风。") }
             }
             if mode != "microphone" {
                 let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
@@ -67,7 +67,7 @@ final class AudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
             if attempt == generation { await stop() }
             let problem = error as NSError
             if problem.domain == SCStreamErrorDomain && problem.code == SCStreamError.Code.userDeclined.rawValue {
-                throw failure("系统音频权限尚未对当前 App 生效。请在系统设置的“屏幕与系统音频录制”中确认视频下载已开启；若已开启，请完全退出并重新打开 App 后再试。更新前的临时签名可能使旧授权失效，这不代表您刚才点了拒绝。")
+                throw failure("系统音频权限尚未对当前 App 生效。请在系统设置的“屏幕与系统音频录制”中确认夜之主的工具箱已开启；若已开启，请完全退出并重新打开 App 后再试。更新前的临时签名可能使旧授权失效，这不代表您刚才点了拒绝。")
             }
             throw error
         }

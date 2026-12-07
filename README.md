@@ -1,8 +1,8 @@
 # 夜之主的工具箱
 
-本地自用的 Apple Silicon Mac 媒体工具箱，项目目录仍叫“视频下载”。五个功能页为视频下载、网页嗅探、格式转换、AI 音频和听写。现有源码版本为 V0.8.4；本次源码审查和原机 App 的实际状态见 [CURRENT](.project/CURRENT.txt)。
+本地自用的 Apple Silicon Mac 媒体工具箱，包含视频下载、网页嗅探、格式转换、AI 音频和听写五个功能页。现行版本为 V0.8.4，当前进展与验收记录见 [CURRENT](.project/CURRENT.md)。
 
-原机使用时双击根目录 `夜之主的工具箱.app`，目标为 macOS 26 及以上。App 内含下载/转换所需的 Python、FFmpeg 和兼容浏览器，可以单独移动；AI 功能另按设置引用本地模型与推理 Python。精简审查包不包含成品 App、这些运行环境、权重、音色和签名材料，不能当成解压即用的 App。
+日常使用时双击根目录 `夜之主的工具箱.app`，目标为 macOS 26 及以上。App 内含下载/转换所需的 Python、FFmpeg 和兼容浏览器，可单独移动；AI 功能另按设置引用本地模型与推理 Python。
 
 ## 日常操作
 
@@ -58,7 +58,7 @@ Qwen 约每 2 秒提交更新，Zipformer 约每 0.5 秒送流，Whisper 约每 
 
 ## 开发与本次交接
 
-先读 [AGENTS](AGENTS.md) 和 [CURRENT](.project/CURRENT.txt)。原机使用已有 Python 3.12、Swift、FFmpeg、`runtime/browsers/` 及固定签名材料构建：
+先读 [AGENTS](AGENTS.md) 和 [CURRENT](.project/CURRENT.md)。使用已有 Python 3.12、Swift、FFmpeg、`runtime/browsers/` 及固定签名材料构建：
 
 ```sh
 .venv/bin/python scripts/build_app.py
