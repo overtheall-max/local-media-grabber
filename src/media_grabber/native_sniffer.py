@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 from .browser_proxy import BrowserProxy
 from .media import MediaError
+from .security import PolicyError
 from .sniffer import media_kind
 from .request_context import observed_headers
 
@@ -52,7 +53,7 @@ class NativeSniffer:
             for item in entries[:100]:
                 url = item['url']
                 try: self.policy.parse(url)
-                except Exception: continue
+                except PolicyError: continue
                 kind = media_kind(url, item.get('mime',''))
                 if not kind or url in seen: continue
                 seen.add(url)
@@ -72,7 +73,7 @@ class NativeSniffer:
                 try:
                     self.policy.parse(referer)
                     headers['referer'] = referer
-                except Exception: pass
+                except PolicyError: pass
                 # These headers came from a request to this URL, not arbitrary global page state.
                 for key,value in item.get('headers',{}).items():
                     if key.lower() in ('authorization','origin','referer'): headers[key.lower()] = value
