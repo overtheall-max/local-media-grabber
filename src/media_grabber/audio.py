@@ -2,6 +2,7 @@
 from __future__ import annotations
 import copy
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -115,8 +116,8 @@ class AudioWorkspace:
                     path = (profile.parent / cfg['model_path']).resolve()
                     paths.add(path)
                     if root is None: root = path.parent
-            except (OSError, ValueError, KeyError, TypeError):
-                pass
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                logging.getLogger(__name__).warning('Failed to scan legacy audio_library %s: %s', settings.get('audio_library'), exc)
         if root and root.is_dir():
             paths.update(p.resolve() for p in root.iterdir() if p.is_dir() and not p.name.startswith('.'))
         if settings.get('audio_model'): paths.add(Path(settings['audio_model']).resolve())
@@ -152,9 +153,14 @@ class AudioWorkspace:
     def probe_model(path):
         path = Path(path).expanduser().resolve()
         cfg = {}
-        try: cfg = json.loads((path / 'config.json').read_text())
-        except (OSError, ValueError): pass
-        if not isinstance(cfg, dict): cfg = {}
+        cfg_path = path / 'config.json'
+        if cfg_path.is_file():
+            try:
+                raw_cfg = json.loads(cfg_path.read_text())
+                if isinstance(raw_cfg, dict):
+                    cfg = raw_cfg
+            except (OSError, ValueError) as exc:
+                logging.getLogger(__name__).warning('Invalid model config %s: %s', cfg_path, exc)
         kind = cfg.get('tts_model_type') if cfg.get('model_type') == 'qwen3_tts' else cfg.get('model_type', 'unknown')
         if not isinstance(kind, str): kind = 'unknown'
         zip_files = ('encoder.int8.onnx', 'decoder.onnx', 'joiner.int8.onnx', 'tokens.txt')
@@ -307,7 +313,11 @@ class AudioWorkspace:
             except Exception as exc:
                 with self.lock:
                     self.state['status'] = '已取消' if self.cancelled.is_set() else '处理失败'
-                    self.state['error'] = None if self.cancelled.is_set() else (exc.message if isinstance(exc, MediaError) else '音频处理失败，请检查资源设置后重试。')
+                    self.state['error'] = (
+                        None
+                        if self.cancelled.is_set()
+                        else (exc.message if isinstance(exc, MediaError) else f'音频处理失败（{type(exc).__name__}: {exc}）')
+                    )
                     for s in self.state['segments'] + ([self.state['preview']] if self.state['preview'] else []):
                         if s['status'] == '生成中': s['status'] = '待生成' if self.cancelled.is_set() else '失败'
             finally:

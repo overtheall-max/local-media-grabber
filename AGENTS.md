@@ -1,24 +1,32 @@
-<!-- project-workflow:begin -->
-本项目使用 project-workflow。先读 `.project/methods/entry.md` 的公共约定，再按本轮任务读下方项目专属说明。
-公共文件由中枢 config-sync 管理；业务差异写在本文件管理块外或 `.project/RULES.md`。
-<!-- project-workflow:end -->
+# 夜之主的工作台 项目规则
 
-# 视频下载项目 · 夜之主的工具箱
+Apple Silicon Mac 自用独立媒体工具箱（`夜之主的工具箱.app`）：视频/音频下载、App 内网页嗅探、本地批量格式转换（含 ALAC）、AI 音频（Qwen Base/CustomVoice/VoiceDesign）与独立听写（Qwen/Zipformer/MLX Whisper）。
 
-## 接手与恢复
+> 全局协作约定与工程准则已由 Antigravity 全局插件提供；本文件仅维护本项目入口、固定签名与资源边界。
 
-先读本次用户要求、`.project/CURRENT.txt`、`.project/BRIEF.md` 和 `.project/RULES.md`，再按受影响功能读取 `docs/技术方案.md`、`docs/AI音频接入方案.md` 与实际代码。原机安装了 `$project-workflow` 时结合使用；此通用 skill 不随精简包提供，缺少它时按本文件和包内规则继续，不臆造其内容、不另建一套相冲突的流程。
+## 关键入口
 
-当前用户明确要求优先于旧任务记录。BRIEF 记录长期目标与已授权能力，RULES 记录操作和保护边界，CURRENT 记录本次工作状态、验证范围及下一步。代码与模型登记用于核对实际行为；与要求不一致时作为待修问题处理，不能把代码现状反过来当成用户授权。架构文档中的原机历史实测只说明当时结果。
+- 使用与构建说明：`README.md`
+- 架构与接入方案：`docs/技术方案.md`、`docs/AI音频接入方案.md`
+- 资产归属与目录边界：`.project/RULES.md`
+- 需求与跨会话交接：`.project/BRIEF.md`、`.project/CURRENT.md`
 
-上下文压缩或换会话后，按上述入口重新读取目标、已完成内容、剩余问题、模型/环境位置和未验证范围，再检查实际文件；不要仅凭聊天摘要接着覆盖文件。任务中只在关键决策、验证边界或下一步变化时更新 CURRENT，不建立重复日志体系。
+## 核心保护红线
 
-## 授权与交付
+- **无覆盖与媒体保护**：所有下载、转换与 AI 音频导出均不得覆盖同名文件；清任务记录不删成品、设置与旧 `downloads/` 真实媒体。
+- **固定签名与 App 产物**：根目录仅保留一个现行 `夜之主的工具箱.app`；重建时固定复用既有签名证书 `740A8821DB333935ED9D9063AB13A58FE65617A9` 与标识 `local.media.grabber`，不新建身份或改 TCC。
+- **共用资源与隔离**：模型统一归根目录 `模型/`（每项含 `00-模型说明.txt`），运行环境在 `runtime/`，不打入 App、不上传、不自动下载；设置与音色数据位于 `~/Library/Application Support/LocalMediaGrabber/`。
+- **第三方网页嗅探边界**：`desktop/MediaObserver.js` 注入任意第三方网页，其边界 `try/catch` 属外部不受信页面隔离，保留隔离；不读取其他浏览器登录态或绕过 DRM。
 
-用户直接授权范围内完成调查、方案、实现、必要验收与清理。展示具体问题和变化，不要求用户以精确源码哈希确认日常修改，不强制固定任务目录或 PR，也不重复请求已有授权；固定签名证书仍按规则自动核对。重大新增能力先给可编辑方案；现有下载、嗅探、转换、三类 Qwen 配音、造声/声音模拟、音色保存复用、独立听写及模型选择均已获得授权。全局跨 App 输入不在现有范围。共用模型与环境迁入本项目是已完成的原机工作，不是每次接手都要重做的任务；不因此获得继续迁移或修改其他项目的授权。
+## 运行与验收命令
 
-常规本机代码交付以独立 Mac App 为目标：受影响代码合入后复用既有构建环境和固定签名身份，重建并实际打开验证。用户明确要求源码审查/精简包交付时，完成可做的源码修正和定向检查，交付一版源码及未验证清单；缺少 Mac、权重、运行环境或签名材料时不得伪称已构建或实测，也不为补齐审查环境擅自下载模型或创建新签名。具体环境与交接见 RULES。
+```bash
+# Python 自动化测试（API、生命周期、格式转换、音频工作台、模型登记、听写）
+.venv/bin/pytest -q tests/test_v02.py tests/test_api.py tests/test_app_lifecycle.py tests/test_audio_workspace.py tests/test_model_registry.py tests/test_dictation.py
 
-保留现有原件、用户媒体、模型、依赖、固定签名材料与未完成工作；只清理已确认无用途的任务生成物，不另建永久备份。不自动推送或修改其他项目。
+# 前端逻辑单测
+node --test tests/test_app_frontend.cjs tests/test_audio_frontend.cjs tests/test_dictation_frontend.cjs
 
-本地自用仍需保留无覆盖保存、取消进程、FFprobe 媒体检查、会话授权与网页登录隔离。按改动验证真实受影响行为，通过即停止；不以完整测试矩阵、日志数量或历史报告作为完成条件。未做的原机/模型/真实网站验证明确写未做。
+# 重建并验证独立 Mac App（需改包内代码时）
+.venv/bin/python scripts/build_app.py && .venv/bin/python scripts/verify_standalone.py
+```
