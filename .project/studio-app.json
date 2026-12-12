@@ -1,0 +1,27 @@
+{
+  "id": "media-grabber",
+  "name": "夜之主的工作台",
+  "shortName": "夜之主的工作台",
+  "description": "本地媒体抓取、转码与离线音频工具箱",
+  "order": 20,
+  "cwd": ".",
+  "fixedPort": null,
+  "defaultUrl": "",
+  "healthUrl": "",
+  "keepAliveOnShutdown": false,
+  "readyParser": "app_ready",
+  "pythonCandidates": [
+    ".venv/bin/python"
+  ],
+  "command": [
+    "{python}",
+    "-m",
+    "media_grabber.desktop_runtime"
+  ],
+  "env": {
+    "PYTHONPATH": "{projectDir}/src:{env:PYTHONPATH}"
+  },
+  "desktopAppCandidates": [
+    "夜之主的工具箱.app"
+  ]
+}
