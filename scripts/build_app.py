@@ -49,7 +49,8 @@ def system(path):
 
 
 def main():
-    assert sys.version_info[:2] == (3, 12), 'Build with project .venv/bin/python'
+    assert sys.version_info >= (3, 12), 'Build with project .venv/bin/python'
+    pyver = f'python{sys.version_info.major}.{sys.version_info.minor}'
     require_signing_identity()
     assert run('uname', '-m').strip() == 'arm64'
     if STAGE.exists():
@@ -60,11 +61,11 @@ def main():
     for p in (bins, libs, pyhome / 'lib', resources / 'app'):
         p.mkdir(parents=True, exist_ok=True)
     base = Path(sys.base_prefix)
-    ignore = shutil.ignore_patterns('__pycache__', '*.pyc', 'site-packages', 'test', 'tests',
+    ignore = shutil.ignore_patterns('__pycache__', '*.pyc', 'site-packages', 'sitecustomize.py', 'test', 'tests',
                                    'idlelib', 'tkinter', 'turtledemo', 'ensurepip', 'config-*', '_tkinter*')
-    shutil.copytree(base / 'lib/python3.12', pyhome / 'lib/python3.12', ignore=ignore)
-    site = Path(sys.prefix) / 'lib/python3.12/site-packages'
-    target_site = pyhome / 'lib/python3.12/site-packages'
+    shutil.copytree(base / 'lib' / pyver, pyhome / 'lib' / pyver, ignore=ignore)
+    site = Path(sys.prefix) / 'lib' / pyver / 'site-packages'
+    target_site = pyhome / 'lib' / pyver / 'site-packages'
     target_site.mkdir()
     excluded = ('pip', 'setuptools', '_distutils', 'pkg_resources', 'pytest', '_pytest', 'pygments',
                 'pluggy', 'iniconfig', '__editable__', 'local_media_grabber', 'wheel')
@@ -87,7 +88,7 @@ def main():
             if dest.is_relative_to(target_site):
                 sources[dest] = (site / dest.relative_to(target_site)).resolve()
             else:
-                sources[dest] = (base / 'lib/python3.12' / dest.relative_to(pyhome / 'lib/python3.12')).resolve()
+                sources[dest] = (base / 'lib' / pyver / dest.relative_to(pyhome / 'lib' / pyver)).resolve()
     resolved = {src: dst for dst, src in sources.items()}
     pending = list(sources)
     edges = {}
